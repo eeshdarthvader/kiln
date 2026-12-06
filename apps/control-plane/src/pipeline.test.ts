@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { Core } from './core.ts';
 import type { Config } from './config.ts';
-import type { StageName, StageReport } from './domain.ts';
+import type { Finding, StageName, StageReport } from './domain.ts';
 import { Pipeline } from './pipeline.ts';
 import { MemoryRunStore } from './store.ts';
 import { FakeGitHub, FakeRuntime, eventually, issue, testConfig } from './testing.ts';
+
+const blocking: Finding[] = [
+  { category: 'tests', blocking: true, rule: 'Plans must say how they are tested.' },
+];
 
 function factory(t: TestContext, overrides: Partial<Config> = {}, store = new MemoryRunStore()) {
   const config = testConfig(overrides);
@@ -81,6 +85,7 @@ test('a review asking for changes sends the run back to the reviewed stage', asy
   await report(run.id, 'plan');
   await report(run.id, 'plan-review', {
     verdict: 'changes_requested',
+    findings: blocking,
     summary: 'No tests planned.',
   });
   await stageRunning(run.id, 'plan');
@@ -92,6 +97,37 @@ test('a review asking for changes sends the run back to the reviewed stage', asy
   await stageRunning(run.id, 'implement');
 });
 
+test('findings from review stages are stored on the stage records', async (t) => {
+  const { core, pipeline, github, report, stageRunning } = factory(t);
+  await pipeline.start();
+  const run = await pipeline.submit(github.add(issue()));
+  await stageRunning(run.id, 'classify');
+  await report(run.id, 'classify');
+  await report(run.id, 'plan');
+  const note: Finding = {
+    category: 'conventions',
+    blocking: false,
+    rule: 'Name files like their neighbours.',
+    paths: ['src/*.ts'],
+  };
+  await report(run.id, 'plan-review', {
+    verdict: 'changes_requested',
+    findings: [...blocking, note],
+  });
+  await stageRunning(run.id, 'plan');
+  await report(run.id, 'plan');
+  await report(run.id, 'plan-review', { verdict: 'pass', findings: [note] });
+  const stages = core.get(run.id).stages;
+  assert.deepEqual(stages.find((s) => s.name === 'plan-review' && s.attempt === 1)?.findings, [
+    ...blocking,
+    note,
+  ]);
+  assert.deepEqual(stages.find((s) => s.name === 'plan-review' && s.attempt === 2)?.findings, [
+    note,
+  ]);
+  assert.equal(stages.find((s) => s.name === 'plan')?.findings, undefined);
+});
+
 test('a stage that keeps being rejected fails the run at the attempt limit', async (t) => {
   const { github, pipeline, report, stageRunning } = factory(t, { maxStageAttempts: 2 });
   await pipeline.start();
@@ -99,9 +135,12 @@ test('a stage that keeps being rejected fails the run at the attempt limit', asy
   await stageRunning(run.id, 'classify');
   await report(run.id, 'classify');
   await report(run.id, 'plan');
-  await report(run.id, 'plan-review', { verdict: 'changes_requested' });
+  await report(run.id, 'plan-review', { verdict: 'changes_requested', findings: blocking });
   await report(run.id, 'plan');
-  const failed = await report(run.id, 'plan-review', { verdict: 'changes_requested' });
+  const failed = await report(run.id, 'plan-review', {
+    verdict: 'changes_requested',
+    findings: blocking,
+  });
   assert.equal(failed.status, 'failed');
   assert.match(failed.statusReason ?? '', /plan stage did not succeed in 2 attempts/);
   assert.deepEqual(github.labels(7), ['factory:failed']);

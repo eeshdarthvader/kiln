@@ -7,7 +7,7 @@ import { Core } from './core.ts';
 import { FactoryError, branchName } from './domain.ts';
 import { FileRunStore, MemoryRunStore } from './store.ts';
 import { issue } from './testing.ts';
-import { parseIssueUrl } from './validation.ts';
+import { parseIssueUrl, reportSchema } from './validation.ts';
 
 function running(core: Core) {
   const run = core.create(issue());
@@ -116,4 +116,64 @@ test('issue URLs are parsed strictly', () => {
     'acme/widgets#12',
   ])
     assert.throws(() => parseIssueUrl(bad), FactoryError);
+});
+
+const finding = { category: 'tests', blocking: true, rule: 'Cover new branches with tests.' };
+
+test('report findings are optional and validated strictly', () => {
+  const base = { status: 'done', summary: 'ok' };
+  assert.ok(reportSchema.safeParse(base).success);
+  assert.ok(
+    reportSchema.safeParse({ ...base, findings: [{ ...finding, paths: ['src/**'], ruleId: 'r1' }] })
+      .success,
+  );
+  const bad = (value: unknown) => !reportSchema.safeParse({ ...base, findings: value }).success;
+  assert.ok(bad([{ ...finding, category: 'vibes' }]), 'unknown category');
+  assert.ok(bad([{ ...finding, extra: 1 }]), 'extra key');
+  assert.ok(bad([{ ...finding, rule: 'x'.repeat(301) }]), 'long rule');
+  assert.ok(bad([{ ...finding, rule: 'two\nlines' }]), 'multi-line rule');
+  assert.ok(bad(Array.from({ length: 31 }, () => finding)), 'too many');
+});
+
+test('changes_requested from a review stage needs a blocking finding', () => {
+  for (const stage of ['review', 'plan-review'] as const) {
+    const core = new Core(new MemoryRunStore());
+    const run = core.create(issue());
+    core.update(run.id, (draft) => {
+      draft.status = 'running';
+      draft.stages.push({
+        name: stage,
+        attempt: 1,
+        status: 'running',
+        paneId: 'p1',
+        summary: '',
+        startedAt: new Date().toISOString(),
+        endedAt: null,
+      });
+    });
+    const report = { status: 'done', summary: 'no', verdict: 'changes_requested' };
+    assert.throws(
+      () => core.reportStatus(run.id, stage, 'op-1', report),
+      (error: FactoryError) => error.code === 'VALIDATION_FAILED' && /blocking/.test(error.message),
+    );
+    assert.throws(
+      () =>
+        core.reportStatus(run.id, stage, 'op-2', {
+          ...report,
+          findings: [{ ...finding, blocking: false }],
+        }),
+      /blocking/,
+    );
+    core.reportStatus(run.id, stage, 'op-3', { ...report, findings: [finding] });
+  }
+});
+
+test('the blocking-finding rule only applies to review stages', () => {
+  const core = new Core(new MemoryRunStore());
+  const run = running(core);
+  core.reportStatus(run.id, 'plan', 'op-1', {
+    status: 'done',
+    summary: 'x',
+    verdict: 'changes_requested',
+  });
 });
