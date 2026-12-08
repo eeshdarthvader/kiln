@@ -1884,6 +1884,7 @@ button.artifact-row:hover:not(:disabled) {
 .finding {
   display: grid;
   gap: 4px;
+  min-width: 0;
   padding: 8px 10px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -1912,6 +1913,8 @@ button.artifact-row:hover:not(:disabled) {
   font-weight: 600;
 }
 .finding-rule {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 .finding-paths {
@@ -1919,6 +1922,9 @@ button.artifact-row:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
   font-size: 12px;
+}
+.finding-paths code {
+  overflow-wrap: anywhere;
 }
 .timeline-findings {
   margin-left: 6px;

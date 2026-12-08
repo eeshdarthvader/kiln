@@ -128,6 +128,9 @@ test('report findings are optional and validated strictly', () => {
       .success,
   );
   const bad = (value: unknown) => !reportSchema.safeParse({ ...base, findings: value }).success;
+  for (const path of ['/tmp/foo.ts', 'C:\\repo\\foo.ts', '../other-repo/foo.ts', 'src/../foo.ts']) {
+    assert.ok(bad([{ ...finding, paths: [path] }]), `reject path ${path}`);
+  }
   assert.ok(bad([{ ...finding, category: 'vibes' }]), 'unknown category');
   assert.ok(bad([{ ...finding, extra: 1 }]), 'extra key');
   assert.ok(bad([{ ...finding, rule: 'x'.repeat(301) }]), 'long rule');

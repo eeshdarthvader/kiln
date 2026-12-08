@@ -64,7 +64,24 @@ export const findingSchema = z
       .min(1)
       .max(300)
       .refine((value) => !/[\r\n]/.test(value), 'Write the rule on one line.'),
-    paths: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
+    paths: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .refine((value) => {
+            const normalized = value.replaceAll('\\', '/');
+            return (
+              !normalized.startsWith('/') &&
+              !/^[A-Za-z]:/.test(normalized) &&
+              !normalized.split('/').includes('..')
+            );
+          }, 'Use a repo-relative path or glob without parent-directory traversal.'),
+      )
+      .max(20)
+      .optional(),
     ruleId: z.string().trim().min(1).max(128).optional(),
   })
   .strict();
