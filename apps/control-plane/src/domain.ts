@@ -40,6 +40,28 @@ export type Verdict = 'pass' | 'changes_requested';
 export type Risk = 'low' | 'high';
 export type PrState = 'draft' | 'open' | 'merged' | 'closed';
 
+export const findingCategories = [
+  'correctness',
+  'tests',
+  'conventions',
+  'scope',
+  'approach',
+  'security',
+  'checks_failing',
+  'other',
+] as const;
+export type FindingCategory = (typeof findingCategories)[number];
+
+/** One issue a review stage found, reported in structured form so sendbacks can be counted. */
+export interface Finding {
+  category: FindingCategory;
+  blocking: boolean;
+  /** The rule that was broken, written to apply to future changes, not just this diff. */
+  rule: string;
+  paths?: string[];
+  ruleId?: string;
+}
+
 export interface StageRecord {
   name: StageName;
   /** 1-based count of how many times this stage has run in this run. */
@@ -47,6 +69,8 @@ export interface StageRecord {
   status: StageStatus;
   paneId: string | null;
   summary: string;
+  /** Structured findings from a review stage. Absent on older runs. */
+  findings?: Finding[];
   startedAt: string;
   endedAt: string | null;
 }
@@ -174,6 +198,7 @@ export interface StageReport {
   riskReason?: string;
   prUrl?: string;
   plan?: Plan;
+  findings?: Finding[];
 }
 
 export interface ReportReceipt {

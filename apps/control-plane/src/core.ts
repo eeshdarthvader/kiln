@@ -16,7 +16,14 @@ import {
   type StageReport,
 } from './domain.ts';
 import type { RunStore } from './store.ts';
-import { attachmentSchema, idSchema, parse, reportSchema, stageSchema } from './validation.ts';
+import {
+  attachmentSchema,
+  idSchema,
+  parse,
+  reportSchema,
+  requireBlockingFinding,
+  stageSchema,
+} from './validation.ts';
 
 /**
  * Owns every run record: validates agent writes, persists each change and announces it.
@@ -139,6 +146,7 @@ export class Core extends EventEmitter<{
   reportStatus(runId: string, stage: string, operationId: string, input: unknown): ReportReceipt {
     const name = parse(stageSchema, stage);
     const report = parse(reportSchema, input) as StageReport;
+    requireBlockingFinding(name, report);
     let applied = false;
     const receipt = this.operation(runId, name, operationId, { kind: 'report', report }, (run) => {
       applied = true;

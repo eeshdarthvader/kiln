@@ -7,6 +7,7 @@ import {
   activeStage,
   isTerminal,
   stageNames,
+  type Finding,
   type Issue,
   type MergeState,
   type Run,
@@ -384,11 +385,17 @@ export class Pipeline {
     }
     const reviewed = reviews[name];
     if (reviewed && report.verdict === 'changes_requested') {
-      await this.closeStage(runId, 'changes_requested', report.summary);
+      await this.closeStage(runId, 'changes_requested', report.summary, undefined, report.findings);
       await this.startStage(runId, reviewed);
       return;
     }
-    await this.closeStage(runId, 'done', report.summary);
+    await this.closeStage(
+      runId,
+      'done',
+      report.summary,
+      undefined,
+      reviewed ? report.findings : undefined,
+    );
     if (name === 'resolve') {
       // The branch is current again: either on to the pull request, or back to merging it.
       if (run.prUrl)
@@ -662,6 +669,7 @@ export class Pipeline {
     status: StageStatus,
     summary: string,
     stopDelayMs = this.stopDelayMs,
+    findings?: Finding[],
   ): Promise<void> {
     clearTimeout(this.timers.get(runId));
     this.timers.delete(runId);
@@ -672,6 +680,7 @@ export class Pipeline {
       if (!current) return;
       current.status = status;
       current.summary = summary || current.summary;
+      if (findings?.length) current.findings = structuredClone(findings);
       current.endedAt = new Date().toISOString();
     });
     const paneId = stage.paneId;

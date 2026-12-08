@@ -13,6 +13,7 @@ import {
   safeUrl,
   useToast,
 } from './components';
+import { Findings } from './Findings';
 import { issueLabel, prLabel } from './RunList';
 import { SteerBox } from './SteerBox';
 import { Timeline } from './Timeline';
@@ -293,6 +294,7 @@ export function RunDetail({
                       </span>
                     </div>
                     {stage.summary && <p className="task-note">{stage.summary}</p>}
+                    {stage.findings?.length ? <Findings findings={stage.findings} /> : null}
                   </li>
                 ))}
               </ol>

@@ -35,6 +35,24 @@ if (stage === 'plan') {
 if (stage === 'plan-review' || stage === 'review') {
   // Reject the first plan once, to exercise the loop back to the plan stage.
   final.verdict = stage === 'plan-review' && attempt === '1' ? 'changes_requested' : 'pass';
+  final.findings =
+    final.verdict === 'changes_requested'
+      ? [
+          {
+            category: 'tests',
+            blocking: true,
+            rule: 'A plan must say how each acceptance criterion will be tested.',
+            paths: ['PLAN.md'],
+          },
+        ]
+      : [
+          {
+            category: 'conventions',
+            blocking: false,
+            rule: 'Keep file names consistent with the rest of the directory.',
+            paths: ['factory-smoke.txt'],
+          },
+        ];
 }
 if (stage === 'implement') {
   writeFileSync('factory-smoke.txt', `written by the stub agent at ${new Date().toISOString()}\n`);

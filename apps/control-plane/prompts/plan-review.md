@@ -13,3 +13,16 @@ Write `plan-review.md` in the run directory: a verdict line, then findings. Mark
 Report `done` with `verdict: pass` when there are no blocking findings, or
 `verdict: changes_requested` when there are. Only block for problems that would make the result
 wrong, unsafe or unverifiable.
+
+Also report every finding from the review file as a structured entry in `findings` on your final
+`report_status` call:
+
+- `category`: one of `correctness`, `tests`, `conventions`, `scope`, `approach`, `security`,
+  `checks_failing`, `other`.
+- `blocking`: `true` for problems that must be fixed, `false` for suggestions.
+- `rule`: one line (max 300 characters) stating the rule that was broken, worded so it applies to
+  future changes, not just this diff.
+- `paths`: optional repo-relative files or globs the finding concerns.
+
+`changes_requested` is rejected unless at least one finding has `blocking: true`; fix the report
+and send it again.
