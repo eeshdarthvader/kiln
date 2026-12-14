@@ -1,5 +1,11 @@
-import type { StageRecord } from './types';
+import type { Finding, StageRecord } from './types';
 import { formatDuration } from './Insights';
+
+function findingCount(findings: Finding[]): string {
+  const blocking = findings.filter((finding) => finding.blocking).length;
+  const total = `${findings.length} finding${findings.length === 1 ? '' : 's'}`;
+  return blocking ? `${total} (${blocking} blocking)` : total;
+}
 
 /** Stages laid out against time: one bar per attempt, so slow stages and retries stand out. */
 export function Timeline({ stages }: { stages: StageRecord[] }) {
@@ -25,6 +31,9 @@ export function Timeline({ stages }: { stages: StageRecord[] }) {
             <span className="timeline-name">
               {stage.name}
               {stage.attempt > 1 && <span className="label-badge">attempt {stage.attempt}</span>}
+              {stage.findings?.length ? (
+                <span className="timeline-findings">{findingCount(stage.findings)}</span>
+              ) : null}
             </span>
             <span className="timeline-track" aria-hidden="true">
               <span

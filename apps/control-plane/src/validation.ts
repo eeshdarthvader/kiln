@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FactoryError, stageNames } from './domain.ts';
+import { FactoryError, findingCategories, stageNames } from './domain.ts';
 
 export const idSchema = z
   .string()
@@ -54,6 +54,37 @@ export const attachmentSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
 ]);
+export const findingSchema = z
+  .object({
+    category: z.enum(findingCategories),
+    blocking: z.boolean(),
+    rule: z
+      .string()
+      .trim()
+      .min(1)
+      .max(300)
+      .refine((value) => !/[\r\n]/.test(value), 'Write the rule on one line.'),
+    paths: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .refine((value) => {
+            const normalized = value.replaceAll('\\', '/');
+            return (
+              !normalized.startsWith('/') &&
+              !/^[A-Za-z]:/.test(normalized) &&
+              !normalized.split('/').includes('..')
+            );
+          }, 'Use a repo-relative path or glob without parent-directory traversal.'),
+      )
+      .max(20)
+      .optional(),
+    ruleId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
 export const reportSchema = z
   .object({
     status: z.enum(['running', 'input_required', 'done', 'failed']),
@@ -62,6 +93,7 @@ export const reportSchema = z
     risk: z.enum(['low', 'high']).optional(),
     riskReason: readable.optional(),
     prUrl: webUrl.optional(),
+    findings: z.array(findingSchema).max(30).optional(),
     plan: z
       .object({
         steps: z
@@ -100,6 +132,20 @@ export function parseIssueUrl(value: string): { repo: string; number: number } {
       'Enter a GitHub issue URL such as https://github.com/owner/repo/issues/12.',
     );
   return { repo: match[1]!, number: Number(match[2]) };
+}
+
+/** Review stages must say what blocks them, so sendbacks can be counted by cause. */
+export function requireBlockingFinding(
+  stage: string,
+  report: { verdict?: string; findings?: { blocking: boolean }[] },
+): void {
+  if (stage !== 'plan-review' && stage !== 'review') return;
+  if (report.verdict !== 'changes_requested') return;
+  if (report.findings?.some((finding) => finding.blocking)) return;
+  throw new FactoryError(
+    'changes_requested needs at least one finding with blocking: true. ' +
+      'Report every blocking issue from your review file in `findings`.',
+  );
 }
 
 export function parse<T>(schema: z.ZodType<T>, input: unknown): T {

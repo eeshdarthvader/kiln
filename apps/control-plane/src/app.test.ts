@@ -263,3 +263,49 @@ test('a note is typed into the running agent and recorded; idle runs refuse it',
     404,
   );
 });
+
+test('findings reported by a review stage are returned by the runs API', async (t) => {
+  const { runtime, github, mcp, request, core } = await serve(t);
+  github.add(issue());
+  const created = await request('/v1/runs', {
+    method: 'POST',
+    body: JSON.stringify({ issueUrl: 'https://github.com/acme/widgets/issues/7' }),
+  });
+  const run = (await created.json()) as { id: string };
+  await eventually(() => assert.equal(runtime.started.length, 1));
+  for (const stage of ['classify', 'plan']) {
+    const agent = await tools(t, `${mcp}/mcp/runs/${run.id}/stages/${stage}`);
+    await agent.call('report_status', {
+      operationId: `op-${stage}`,
+      report: { status: 'done', summary: 'ok' },
+    });
+    await eventually(() =>
+      assert.ok(core.get(run.id).stages.some((s) => s.paneId && s.status === 'running')),
+    );
+  }
+  await eventually(() => assert.equal(runtime.last.stage, 'plan-review'));
+  const agent = await tools(t, `${mcp}/mcp/runs/${run.id}/stages/plan-review`);
+  const rejected = await agent.call('report_status', {
+    operationId: 'op-bad',
+    report: { status: 'done', summary: 'no', verdict: 'changes_requested' },
+  });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.body.error.message, /blocking/);
+  const finding = {
+    category: 'tests',
+    blocking: true,
+    rule: 'Plans must say how they are tested.',
+    paths: ['PLAN.md'],
+  };
+  const accepted = await agent.call('report_status', {
+    operationId: 'op-good',
+    report: { status: 'done', summary: 'no', verdict: 'changes_requested', findings: [finding] },
+  });
+  assert.equal(accepted.isError, false);
+  await eventually(async () => {
+    const detail = (await (await request(`/v1/runs/${run.id}`)).json()) as {
+      stages: { name: string; findings?: unknown[] }[];
+    };
+    assert.deepEqual(detail.stages.find((s) => s.name === 'plan-review')?.findings, [finding]);
+  });
+});

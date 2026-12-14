@@ -71,7 +71,7 @@ export async function handleMcp(
       'report_status',
       {
         description:
-          'Report this stage: running at start and milestones; done when the stage is complete (review stages add verdict pass or changes_requested, the pr stage adds prUrl); input_required when a human must decide something; failed when the stage cannot be completed. done, input_required and failed end the stage. Include plan: {steps} when the plan is set or changes. Retry uncertain calls with the same operation ID and report.',
+          'Report this stage: running at start and milestones; done when the stage is complete (review stages add verdict pass or changes_requested plus structured findings [{category, blocking, rule, paths?}], and changes_requested needs at least one blocking finding; the pr stage adds prUrl); input_required when a human must decide something; failed when the stage cannot be completed. done, input_required and failed end the stage. Include plan: {steps} when the plan is set or changes. Retry uncertain calls with the same operation ID and report.',
         inputSchema: z.object({ operationId: idSchema, report: reportSchema }).strict(),
       },
       async (args) =>
