@@ -99,6 +99,38 @@ human; L3 merges everything that passes. Source:
 </details>
 
 <details>
+<summary><b>Review rules</b>: a team memory for the agents</summary>
+
+A repository can keep a short, human-curated list of rules in `.factory/review-rules.json`. Kiln reads it from the base
+branch (never the agent's worktree, so an agent cannot edit its own rules) and adds the matching active rules to the
+plan, plan-review, implement and review prompts under `## Review rules for this repository`.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "zod-readable",
+      "rule": "Use the shared `readable` schema for human-readable strings in validation.ts.",
+      "category": "conventions",
+      "paths": ["apps/control-plane/src/**/*.ts"],
+      "active": true
+    }
+  ]
+}
+```
+
+- `id`: unique lowercase slug. `rule`: the instruction (up to 500 characters). `category`: one of the finding categories
+  (`correctness`, `tests`, `conventions`, `scope`, `approach`, `security`, `checks_failing`, `other`).
+- `paths`: globs; empty or missing means the whole repository. `active: false` keeps a rule on file but never injects it.
+- plan and plan-review (and the first implement attempt) get rules matching paths mentioned in the issue, plus repo-wide
+  rules; if the issue names no paths, all active rules. Later implement attempts and review get rules matching the
+  files changed on the branch, plus repo-wide rules.
+- At most 100 rules. A missing file means no rules. An invalid file is ignored with a warning attached to the run; it never
+  fails the run. Source: [`src/review-rules.ts`](apps/control-plane/src/review-rules.ts).
+</details>
+
+<details>
 <summary><b>Herdr + agents</b>: where work happens</summary>
 
 Each run gets a git worktree and a Herdr workspace with one tab per stage. The agent is Claude Code

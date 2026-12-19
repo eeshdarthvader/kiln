@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Run, StageName } from './domain.ts';
+import { reviewRulesSection, type ReviewRule } from './review-rules.ts';
 
 const directory = new URL('../prompts/', import.meta.url);
 const read = (name: string) =>
@@ -11,13 +12,17 @@ export type PromptBuilder = (
   stage: StageName,
   attempt: number,
   runDirectory: string,
+  rules?: ReviewRule[],
 ) => string;
 
+const ruleStages: StageName[] = ['plan', 'plan-review', 'implement', 'review'];
+
 /** The full first message for a stage: shared rules, the stage's role, then this run's facts. */
-export const stagePrompt: PromptBuilder = (run, stage, attempt, runDirectory) =>
+export const stagePrompt: PromptBuilder = (run, stage, attempt, runDirectory, rules = []) =>
   [
     read('common').trim(),
     read(stage).trim(),
+    ...(ruleStages.includes(stage) && rules.length ? [reviewRulesSection(rules)] : []),
     [
       '## This run',
       '',
