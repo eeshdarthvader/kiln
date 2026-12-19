@@ -189,9 +189,13 @@ export class FakeRepository implements Repository {
     this.synced.push(worktree);
     return this.syncResult;
   }
-  async readFile() {
+  /** The review rules file's text on the base branch, or null. */
+  reviewRules: string | null = null;
+  readonly reads: Array<{ ref: string; path: string }> = [];
+  async readFile(_worktree?: string, ref = '', path = '') {
+    this.reads.push({ ref, path });
     if (this.failingRead) throw new Error('git is broken');
-    return this.policy;
+    return path === '.factory/review-rules.json' ? this.reviewRules : this.policy;
   }
   async changes() {
     if (this.failingDiff) throw new Error('git is broken');

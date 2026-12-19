@@ -1,4 +1,4 @@
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from './config.ts';
 import type { Core } from './core.ts';
@@ -18,6 +18,13 @@ import {
 } from './domain.ts';
 import { criticalReasons, oneWayDecisions, parsePolicy, policyPath } from './policy.ts';
 import type { AgentRuntime, GitHub, Repository, TaskProvider } from './ports.ts';
+import {
+  extractPaths,
+  parseReviewRules,
+  reviewRulesPath,
+  selectRules,
+  type ReviewRule,
+} from './review-rules.ts';
 import { issueFile, resumePrompt, stagePrompt, type PromptBuilder } from './prompts.ts';
 
 /** A review stage that asks for changes sends the run back to the stage it reviewed. */
@@ -357,7 +364,8 @@ export class Pipeline {
     });
     try {
       const directory = this.runtime.runDirectory(runId);
-      const prompt = this.prompt(started, name, attempt, directory);
+      const rules = await this.rulesFor(started, name, attempt, directory);
+      const prompt = this.prompt(started, name, attempt, directory, rules);
       const { paneId } = await this.runtime.startStage(
         started,
         name,
@@ -601,6 +609,47 @@ export class Pipeline {
     );
     this.pump();
     return true;
+  }
+
+  /** Team review rules from the base branch that apply to this stage. Never throws. */
+  private async rulesFor(
+    run: Run,
+    stage: StageName,
+    attempt: number,
+    runDirectory: string,
+  ): Promise<ReviewRule[]> {
+    if (!['plan', 'plan-review', 'implement', 'review'].includes(stage)) return [];
+    if (!this.repository || !run.worktreePath || !run.baseBranch) return [];
+    const base = `origin/${run.baseBranch}`;
+    let parsed: ReturnType<typeof parseReviewRules>;
+    try {
+      parsed = parseReviewRules(
+        await this.repository.readFile(run.worktreePath, base, reviewRulesPath),
+      );
+    } catch (error) {
+      parsed = {
+        rules: [],
+        problem: `Could not read ${reviewRulesPath}: ${(error as Error).message}`,
+      };
+    }
+    if (parsed.problem)
+      this.core.note(run.id, stage, {
+        kind: 'evidence',
+        title: 'Review rules ignored',
+        text: parsed.problem,
+      });
+    if (parsed.rules.length === 0) return [];
+    let paths: string[] | null = null;
+    try {
+      if (stage === 'review' || (stage === 'implement' && attempt > 1)) {
+        paths = (await this.repository.changes(run.worktreePath, base)).map((c) => c.path);
+      } else {
+        paths = extractPaths(await readFile(join(runDirectory, 'issue.md'), 'utf8'));
+      }
+    } catch {
+      paths = null;
+    }
+    return selectRules(parsed.rules, paths);
   }
 
   private async policyFor(run: Run) {

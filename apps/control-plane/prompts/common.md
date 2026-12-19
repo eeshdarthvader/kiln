@@ -36,3 +36,5 @@ before the change can merge, so be honest about reversibility.
 Use a fresh `operationId` for each call; reuse the same one only to retry a call whose outcome
 you did not see. Use `create_attachment` for decisions, evidence and artifacts worth keeping.
 After the final report, stop.
+
+If a "Review rules for this repository" section follows, those rules come from the team that owns the repository. Follow them.
