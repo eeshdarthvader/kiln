@@ -1,5 +1,7 @@
 export type {
   Attachment,
+  Finding,
+  FindingCategory,
   Plan,
   Run,
   RunStatus,
