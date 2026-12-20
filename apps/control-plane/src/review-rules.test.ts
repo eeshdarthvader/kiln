@@ -122,7 +122,9 @@ test('stagePrompt injects the section for four stages only', () => {
       '## Review rules for this repository',
     );
     assert.equal(has, ['plan', 'plan-review', 'implement', 'review'].includes(stage), stage);
-    assert.ok(!stagePrompt(run, stage, 1, '/r', []).includes('## Review rules for this repository'));
+    assert.ok(
+      !stagePrompt(run, stage, 1, '/r', []).includes('## Review rules for this repository'),
+    );
   }
 });
 
