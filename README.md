@@ -51,6 +51,12 @@ container, inside a [Herdr](https://herdr.dev) terminal you can attach to at any
 | `pr`          | Pushes the branch and opens a PR that links the issue; the policy then merges it or holds it |
 | `resolve`     | Out of sequence: merges conflicts when parallel runs collide                                 |
 
+**Build mode** (`FACTORY_PIPELINE=build`, opt-in): one `build` agent replaces `classify` through
+`implement`. It routes the work with the pinned
+[Addy lifecycle skills](apps/runtime/image/addy-skills/README.md), hands large slices to subagents,
+and continues without phase approvals; the same independent `review` and `pr` stages follow. The
+[grading suite](apps/control-plane/evals/README.md) compares both modes on tokens, time and quality.
+
 <details>
 <summary><b>Explore the blocks</b> (click to open)</summary>
 

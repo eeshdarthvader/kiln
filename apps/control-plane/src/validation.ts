@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { FactoryError, stageNames } from './domain.ts';
+import { FactoryError, allStageNames, pipelineModes } from './domain.ts';
 
 export const idSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
-export const stageSchema = z.enum([...stageNames, 'resolve']);
+export const stageSchema = z.enum(allStageNames);
 const readable = z.string().trim().min(1).max(20_000);
 const title = z.string().trim().min(1).max(200);
 const webUrl = z
@@ -91,7 +91,10 @@ export const rejectSchema = z.object({ feedback: readable }).strict();
 export const steerSchema = z
   .object({ note: z.string().trim().min(1, 'Write a note first.').max(1000) })
   .strict();
-export const newRunSchema = z.object({ issueUrl: z.string().trim().max(500) }).strict();
+export const pipelineSchema = z.enum(pipelineModes);
+export const newRunSchema = z
+  .object({ issueUrl: z.string().trim().max(500), pipeline: pipelineSchema.optional() })
+  .strict();
 
 export function parseIssueUrl(value: string): { repo: string; number: number } {
   const match = issueUrlPattern.exec(value.trim());

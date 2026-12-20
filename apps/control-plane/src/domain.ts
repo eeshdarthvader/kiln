@@ -27,10 +27,27 @@ export class FactoryError extends Error {
   }
 }
 
-/** Pipeline order. Review stages can send the run back to the stage before them. */
+/** The staged pipeline's order. Review stages can send the run back to the stage they review. */
 export const stageNames = ['classify', 'plan', 'plan-review', 'implement', 'review', 'pr'] as const;
-/** `resolve` is not part of the sequence: it runs when a branch conflicts with its base. */
-export type StageName = (typeof stageNames)[number] | 'resolve';
+/**
+ * How a run is driven. `staged`: a fresh agent per stage, files as the only hand-off. `build`: one
+ * agent owns the outcome from understanding the issue to committed, checked work, loading the
+ * pinned lifecycle skills and delegating large slices to subagents; review and pr stay separate.
+ */
+export const pipelineModes = ['staged', 'build'] as const;
+export type PipelineMode = (typeof pipelineModes)[number];
+export const sequences = {
+  staged: stageNames,
+  build: ['build', 'review', 'pr'],
+} as const satisfies Record<PipelineMode, readonly string[]>;
+type SequenceStage = (typeof sequences)[PipelineMode][number];
+/** `resolve` is not part of any sequence: it runs when a branch conflicts with its base. */
+export type StageName = SequenceStage | 'resolve';
+export const allStageNames = [...stageNames, 'build', 'resolve'] as const satisfies StageName[];
+
+/** The stages a run walks through, in order. Runs recorded before modes existed are staged. */
+export const sequenceOf = (run: Pick<Run, 'pipeline'>): readonly StageName[] =>
+  sequences[run.pipeline ?? 'staged'];
 
 export type RunStatus = 'queued' | 'running' | 'needs_input' | 'done' | 'failed' | 'cancelled';
 export type StageStatus = 'running' | 'done' | 'changes_requested' | 'needs_input' | 'failed';
@@ -142,6 +159,8 @@ export interface Run {
   /** Set when the run came from an external tracker; its comments and labels go there. */
   ticket?: Ticket;
   title: string;
+  /** How the run is driven. Absent on runs recorded before modes existed: those are `staged`. */
+  pipeline?: PipelineMode;
   branch: string;
   baseBranch: string | null;
   worktreePath: string | null;

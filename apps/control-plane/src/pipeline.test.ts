@@ -236,3 +236,84 @@ test('a run that cannot start is failed with the reason', async (t) => {
   });
   assert.match(failed.statusReason ?? '', /docker is not running/);
 });
+
+test('build mode runs one build stage, then the independent review and the pull request', async (t) => {
+  const { core, runtime, github, pipeline, report, stageRunning } = factory(t, {
+    pipeline: 'build',
+  });
+  await pipeline.start();
+  const run = await pipeline.submit(github.add(issue()));
+  assert.equal(run.pipeline, 'build');
+  await stageRunning(run.id, 'build');
+  assert.equal(runtime.started[0]!.resumePrompt, undefined, 'the first attempt starts fresh');
+  await report(run.id, 'build');
+  await report(run.id, 'review', { verdict: 'pass' });
+  await stageRunning(run.id, 'pr');
+  const finished = await report(run.id, 'pr', { prUrl: 'https://github.com/acme/widgets/pull/8' });
+  assert.equal(finished.status, 'done');
+  assert.deepEqual(
+    finished.stages.map((stage) => `${stage.name}:${stage.status}`),
+    ['build:done', 'review:done', 'pr:done'],
+  );
+  assert.equal(core.get(run.id).prUrl, 'https://github.com/acme/widgets/pull/8');
+});
+
+test('a submission can pick its mode; the configured mode is the default', async (t) => {
+  const { github, pipeline, stageRunning } = factory(t);
+  await pipeline.start();
+  const staged = await pipeline.submit(github.add(issue()));
+  const built = await pipeline.submit(
+    github.add(issue({ number: 8, url: 'https://github.com/acme/widgets/issues/8' })),
+    {
+      pipeline: 'build',
+    },
+  );
+  assert.equal(staged.pipeline, 'staged');
+  assert.equal(built.pipeline, 'build');
+  await stageRunning(staged.id, 'classify');
+  await stageRunning(built.id, 'build');
+});
+
+test('build mode resumes the builder after a send-back and holds surviving blockers for a human', async (t) => {
+  const { core, runtime, github, pipeline, report, stageRunning } = factory(t, {
+    pipeline: 'build',
+    maxStageAttempts: 5,
+  });
+  await pipeline.start();
+  const run = await pipeline.submit(github.add(issue()));
+  await stageRunning(run.id, 'build');
+  await report(run.id, 'build');
+  await report(run.id, 'review', { verdict: 'changes_requested', summary: 'Missing test.' });
+  await stageRunning(run.id, 'build');
+  const resumed = runtime.started.at(-1)!;
+  assert.equal(resumed.attempt, 2);
+  assert.match(resumed.resumePrompt ?? '', /review stage asked for changes: Missing test\./);
+
+  await report(run.id, 'build');
+  const held = await report(run.id, 'review', {
+    verdict: 'changes_requested',
+    summary: 'Still missing.',
+  });
+  assert.equal(held.status, 'needs_input', 'a second failed review goes to a human');
+  assert.equal(held.approval?.after, 'review');
+  assert.match(held.approval?.reasons[0] ?? '', /Still missing\./);
+  assert.equal(core.get(run.id).stages.filter((stage) => stage.name === 'build').length, 2);
+
+  await pipeline.reject(run.id, 'Use the existing fixture.');
+  await stageRunning(run.id, 'build');
+  assert.equal(runtime.started.at(-1)!.attempt, 3);
+  assert.ok(runtime.started.at(-1)!.resumePrompt);
+});
+
+test('approving surviving blockers moves a build run on to the pull request', async (t) => {
+  const { github, pipeline, report, stageRunning } = factory(t, { pipeline: 'build' });
+  await pipeline.start();
+  const run = await pipeline.submit(github.add(issue()));
+  await stageRunning(run.id, 'build');
+  await report(run.id, 'build');
+  await report(run.id, 'review', { verdict: 'changes_requested' });
+  await report(run.id, 'build');
+  await report(run.id, 'review', { verdict: 'changes_requested' });
+  await pipeline.approve(run.id);
+  await stageRunning(run.id, 'pr');
+});

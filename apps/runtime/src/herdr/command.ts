@@ -11,6 +11,8 @@ export interface StageLaunch {
   repositoryPath: string;
   runDirectory: string;
   promptFile: string;
+  /** Set to continue the stage's previous conversation with this shorter prompt. */
+  resumePromptFile?: string;
   mcpUrl: string;
   image: string;
   envFile: string;
@@ -36,6 +38,7 @@ export function launchScript(launch: StageLaunch): string {
     FACTORY_RUN_DIR: launch.runDirectory,
     FACTORY_WORKTREE: launch.worktreePath,
     ...(launch.model ? { FACTORY_AGENT_MODEL: launch.model } : {}),
+    ...(launch.resumePromptFile ? { FACTORY_RESUME_PROMPT_FILE: launch.resumePromptFile } : {}),
   };
   const lines = ['#!/usr/bin/env bash', 'set -euo pipefail'];
   if (launch.agentCommand) {

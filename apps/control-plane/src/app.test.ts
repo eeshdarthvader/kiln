@@ -11,6 +11,7 @@ import { Pipeline } from './pipeline.ts';
 import { parseIssueUrl } from './validation.ts';
 import { MemoryRunStore } from './store.ts';
 import { FakeGitHub, FakeRuntime, eventually, issue, testConfig } from './testing.ts';
+import { runUsage } from './usage.ts';
 
 async function serve(t: TestContext, overrides: Partial<Config> = {}) {
   const config = testConfig(overrides);
@@ -28,7 +29,8 @@ async function serve(t: TestContext, overrides: Partial<Config> = {}) {
       const { repo, number } = parseIssueUrl(url);
       return github.issue(repo, number);
     },
-    submit: (value) => pipeline.submit(value),
+    submit: (value, options) => pipeline.submit(value, options),
+    usage: (id) => runUsage(core.get(id), runtime.runDirectory(id)),
     retry: (id) => pipeline.retry(id),
     cancel: (id) => pipeline.cancel(id),
     approve: (id) => pipeline.approve(id),

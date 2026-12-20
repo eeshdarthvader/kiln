@@ -74,6 +74,10 @@ COPY --chmod=755 image/entrypoint.sh /usr/local/bin/entrypoint
 RUN ln -s github-cli /usr/local/bin/git \
     && ln -s github-cli /usr/local/bin/gh
 
+# Pinned Addy lifecycle skills, discovered by Claude Code as user-level skills.
+# See image/addy-skills/README.md for the pin and what differs from upstream.
+COPY image/addy-skills/skills /home/agent/.claude/skills
+
 # Non-root runtime. The factory mounts the worktree and run directory and sets the workdir.
 ENV HOME=/home/agent USER=agent LOGNAME=agent \
     PATH=/home/agent/.local/bin:$PATH

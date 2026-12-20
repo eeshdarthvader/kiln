@@ -17,6 +17,7 @@ import { Pipeline } from './pipeline.ts';
 import { loadProviders } from './tasks/providers.ts';
 import { parseIssueUrl } from './validation.ts';
 import { FileRunStore } from './store.ts';
+import { runUsage } from './usage.ts';
 
 export class StartupError extends Error {}
 
@@ -100,6 +101,7 @@ export async function start(config: Config = configuration()): Promise<() => Pro
     stage = `connecting to the Herdr session "${config.herdrSession}" at ${config.herdrSocket}`;
     runtime = new HerdrRuntime(new HerdrClient(config.herdrSocket), config);
     await runtime.connect();
+    const agents = runtime;
 
     stage = 'loading runs';
     const core = new Core(new FileRunStore(join(config.home, 'runs')));
@@ -142,7 +144,8 @@ export async function start(config: Config = configuration()): Promise<() => Pro
         const { repo, number } = parseIssueUrl(url);
         return github.issue(repo, number);
       },
-      submit: (issue) => engine.submit(issue),
+      submit: (issue, options) => engine.submit(issue, options),
+      usage: (runId) => runUsage(core.get(runId), agents.runDirectory(runId)),
       retry: (runId) => engine.retry(runId),
       cancel: (runId) => engine.cancel(runId),
       approve: (runId) => engine.approve(runId),

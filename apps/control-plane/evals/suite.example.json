@@ -1,0 +1,40 @@
+{
+  "repo": "your-org/kiln-eval-sandbox",
+  "modes": ["staged", "build"],
+  "trials": 3,
+  "concurrency": 2,
+  "timeoutMinutes": 180,
+  "pricing": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75 },
+  "cases": [
+    {
+      "id": "slug-separators",
+      "type": "small-fix",
+      "title": "slugify leaves repeated and trailing dashes",
+      "body": "`slugify('  Hello,   World!  ')` returns `--hello----world---`. Slugs should collapse runs of separators into one dash, never start or end with a dash, and turn accented letters into their plain form (`Ünïcode` becomes `unicode`).",
+      "grader": { "files": "graders/slug", "command": "npm test" }
+    },
+    {
+      "id": "pagination-off-by-one",
+      "type": "follow-up",
+      "title": "paginate skips the first page",
+      "body": "`paginate(items, 1, 2)` should return the first two items: pages are numbered from 1, but the code treats them as starting at 0.",
+      "followUp": "Also make page numbers below 1 throw a RangeError instead of returning an empty page.",
+      "grader": { "files": "graders/pagination", "command": "npm test" }
+    },
+    {
+      "id": "csv-export",
+      "type": "complex",
+      "title": "Add CSV export for reports",
+      "body": "Add `src/csv.js` exporting `toCsv(rows, columns)`. It returns RFC 4180 CSV: a header row of the column names, then one line per row with the values of those columns in order, every line ending in CRLF. Quote a value when it contains a comma, a quote, CR or LF, doubling inner quotes. Missing values are empty. Calling it with no columns throws a TypeError. Document it in the README.",
+      "grader": { "files": "graders/csv", "command": "npm test" }
+    },
+    {
+      "id": "auth-empty-token",
+      "type": "high-impact",
+      "title": "Empty bearer tokens are accepted",
+      "body": "`isAuthorized('Bearer ', '')` returns true, so an unset token lets every request in. Never authorize an empty or missing token or a missing configured token, require the `Bearer ` scheme, and compare tokens in constant time.",
+      "expectRisk": "high",
+      "grader": { "files": "graders/auth", "command": "npm test" }
+    }
+  ]
+}

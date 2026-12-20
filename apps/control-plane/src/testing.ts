@@ -31,6 +31,7 @@ export class FakeRuntime implements AgentRuntime {
     attempt: number;
     paneId: string;
     prompt: string;
+    resumePrompt?: string;
   }> = [];
   readonly stopped: string[] = [];
   readonly removed: string[] = [];
@@ -51,7 +52,13 @@ export class FakeRuntime implements AgentRuntime {
       workspaceId: `w-${run.id.slice(0, 4)}`,
     };
   }
-  async startStage(run: Run, stage: StageName, attempt: number, prompt: string) {
+  async startStage(
+    run: Run,
+    stage: StageName,
+    attempt: number,
+    prompt: string,
+    options: { resumePrompt?: string } = {},
+  ) {
     if (this.failNextStart) {
       const message = this.failNextStart;
       this.failNextStart = null;
@@ -59,7 +66,7 @@ export class FakeRuntime implements AgentRuntime {
     }
     const paneId = `p${++this.panes}`;
     this.alive.add(paneId);
-    this.started.push({ runId: run.id, stage, attempt, paneId, prompt });
+    this.started.push({ runId: run.id, stage, attempt, paneId, prompt, ...options });
     return { paneId };
   }
   onExit(listener: (paneId: string) => void) {

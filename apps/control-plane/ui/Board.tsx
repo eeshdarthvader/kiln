@@ -3,6 +3,7 @@ import { issueLabel } from './RunList';
 import type { RunSummary, StageName } from './types';
 
 const stageColumns: Array<{ key: StageName; title: string }> = [
+  { key: 'build', title: 'Build' },
   { key: 'classify', title: 'Classify' },
   { key: 'plan', title: 'Plan' },
   { key: 'plan-review', title: 'Plan review' },
@@ -24,7 +25,8 @@ const columns: Column[] = [
   ...stageColumns.map(({ key, title }): Column => ({
     key,
     title,
-    keepEmpty: key !== 'resolve',
+    // Build appears only while a run is in it, so staged-only boards look as they did.
+    keepEmpty: key !== 'resolve' && key !== 'build',
     match: (run) => run.status === 'running' && run.stages.at(-1)?.name === key,
   })),
   {

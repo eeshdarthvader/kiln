@@ -1,6 +1,7 @@
 // End-to-end check of the orchestration against a real Herdr session, with a stub agent and a
 // local git repository instead of Docker, Claude and GitHub. Usage:
 //   herdr --session factory server &      node scripts/smoke.ts [session]
+// FACTORY_PIPELINE=build checks build mode instead of the staged pipeline.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, realpathSync } from 'node:fs';
@@ -15,6 +16,7 @@ import { HerdrClient, HerdrRuntime } from '@factory/runtime';
 import { Pipeline } from '../src/pipeline.ts';
 import { FileRunStore } from '../src/store.ts';
 import { FakeGitHub, issue } from '../src/testing.ts';
+import { runUsage } from '../src/usage.ts';
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'factory-smoke-')));
 const git = (cwd: string, ...args: string[]) =>
@@ -45,6 +47,7 @@ const config = {
     FACTORY_MCP_PORT: String(mcpPort),
     FACTORY_MCP_PUBLIC_URL: `http://127.0.0.1:${mcpPort}`,
     FACTORY_AGENT_COMMAND: `node ${fileURLToPath(new URL('./stub-agent.mjs', import.meta.url))}`,
+    ...(process.env.FACTORY_PIPELINE ? { FACTORY_PIPELINE: process.env.FACTORY_PIPELINE } : {}),
   }),
 };
 const core = new Core(new FileRunStore(join(home, 'runs')));
@@ -105,12 +108,18 @@ console.log(`\nresult: ${finished.status} | ${stages}`);
 console.log(
   `pr: ${finished.prUrl} | commits on ${finished.branch}: ${committed} | labels: ${github.labels(7, 'example/smoke')}`,
 );
+const usage = await runUsage(finished, runtime.runDirectory(finished.id));
+console.log(
+  `usage (stub numbers): ${usage.totals.all.total} tokens over ${usage.totals.all.requests} requests`,
+);
 pipeline.stop();
 runtime.close();
 server.closeAllConnections();
 server.close();
 const expected =
-  'classify:done plan:done plan-review:changes_requested plan:done plan-review:done implement:done review:done pr:done';
+  config.pipeline === 'build'
+    ? 'build:done review:done pr:done'
+    : 'classify:done plan:done plan-review:changes_requested plan:done plan-review:done implement:done review:done pr:done';
 const labels = github.labels(7, 'example/smoke').join(',');
 const leftover = (
   await new HerdrClient(config.herdrSocket).call<{ workspaces: Array<{ label: string }> }>(
@@ -122,6 +131,7 @@ if (
   stages !== expected ||
   committed !== 2 ||
   labels !== 'factory:done' ||
+  usage.totals.all.requests !== finished.stages.length ||
   leftover !== 0
 ) {
   console.error(`SMOKE FAILED (expected: ${expected})`);

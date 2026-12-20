@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { AgentRuntime, RunRef, RuntimeConfig } from '../contract.ts';
+import type { AgentRuntime, RunRef, RuntimeConfig, StageOptions } from '../contract.ts';
 import { HerdrError, type HerdrClient } from './client.ts';
 import { launchScript, quote } from './command.ts';
 
@@ -94,7 +94,13 @@ export class HerdrRuntime implements AgentRuntime {
     return { worktreePath: path, workspaceId: result.workspace.workspace_id };
   }
 
-  async startStage(target: RunRef, stage: string, attempt: number, prompt: string) {
+  async startStage(
+    target: RunRef,
+    stage: string,
+    attempt: number,
+    prompt: string,
+    options: StageOptions = {},
+  ) {
     if (!target.worktreePath || !target.workspaceId)
       throw new HerdrError('state', 'The run has no workspace yet.');
     const runDirectory = this.runDirectory(target.id);
@@ -103,6 +109,10 @@ export class HerdrRuntime implements AgentRuntime {
     const promptFile = join(stages, `${stage}-${attempt}.prompt.md`);
     const scriptFile = join(stages, `${stage}-${attempt}.sh`);
     await writeFile(promptFile, prompt);
+    const resumePromptFile = options.resumePrompt
+      ? join(stages, `${stage}-${attempt}.resume.prompt.md`)
+      : undefined;
+    if (resumePromptFile) await writeFile(resumePromptFile, options.resumePrompt!);
     await writeFile(
       scriptFile,
       launchScript({
@@ -113,6 +123,7 @@ export class HerdrRuntime implements AgentRuntime {
         repositoryPath: join(this.config.home, 'repos', target.repo),
         runDirectory,
         promptFile,
+        ...(resumePromptFile ? { resumePromptFile } : {}),
         mcpUrl: `${this.config.mcpPublicUrl}/mcp/runs/${target.id}/stages/${stage}`,
         image: this.config.agentImage,
         envFile: join(this.config.home, 'agent.env'),
