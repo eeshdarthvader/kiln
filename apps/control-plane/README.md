@@ -29,6 +29,43 @@ container, see the [runtime](../runtime/README.md)) working in a git worktree fo
 | `review`      | Reviews the diff and reruns the checks; can send back to `implement` | `review.md`         |
 | `pr`          | Pushes the branch and opens a draft PR that closes the issue         |                     |
 
+### Build mode
+
+`FACTORY_PIPELINE=build` (or `"pipeline": "build"` on `POST /v1/runs`) drives a run with three
+stages instead of six:
+
+| Stage    | What the agent does                                                                                             | Hand-off file                  |
+| -------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `build`  | Owns the outcome: decides readiness, plans, implements, tests and commits, delegating large slices to subagents | `PLAN.md`, `implementation.md` |
+| `review` | The same independent review; can send back to `build`                                                           | `review.md`                    |
+| `pr`     | The same pull request stage                                                                                     |                                |
+
+The build agent routes work with the pinned [Addy lifecycle skills](../runtime/image/addy-skills/README.md)
+baked into the agent image, starting from `using-agent-skills`. Its prompt
+([`prompts/build.md`](prompts/build.md)) overrides the skills' routine phase approvals: it keeps
+going through planning, implementation, checks and fixes, and stops only for an unresolved
+decision, an unauthorized breaking change or scope addition, or an explicit approval boundary.
+
+- **Resume.** A later `build` attempt (after a review send-back, a human send-back or a crash)
+  continues the earlier conversation with `claude --continue` and a short message saying what
+  happened, instead of starting cold.
+- **Review limits.** One review and at most one targeted re-review. If the re-review still finds
+  blocking problems they stay blockers: the run stops for a human, who sends it back with guidance
+  or accepts it.
+- **Timeout.** `build` gets `FACTORY_BUILD_TIMEOUT_MINUTES` (default 90) instead of the stage timeout.
+- **Rollback.** `staged` stays the default and is unchanged; switching back is one variable. Runs
+  remember their mode, so a retry runs the same way.
+
+Whether build mode is better is measured, not assumed: [`evals/`](evals/README.md) grades the two
+modes on the same issues, model and checks.
+
+### Token usage
+
+Every stage's Claude Code transcripts are kept in the run directory under `agent/<stage>/`.
+`GET /v1/runs/:id/usage` sums the token usage the API reported in them, per stage attempt, split
+between the stage agent and its subagents, with the peak context of the stage agent and the time
+each stage took.
+
 ### Parallel runs and merge conflicts
 
 Runs work on separate branches, so one run can merge while another is still going. Before the
@@ -131,16 +168,18 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 These are the control plane's own. Herdr, agent image, MCP address and web terminal settings are in
 the [runtime's configuration](../runtime/README.md#configuration).
 
-| Variable                 | Default                            | Purpose                                        |
-| ------------------------ | ---------------------------------- | ---------------------------------------------- |
-| `FACTORY_REPOS`          | empty                              | `owner/name` repositories to watch             |
-| `FACTORY_LABEL`          | `factory`                          | Trigger label, and prefix of the state labels  |
-| `FACTORY_POLL_SECONDS`   | `60`                               | Seconds between issue checks; `0` disables     |
-| `FACTORY_AUTONOMY`       | `L1`                               | Level for repos without `.factory/policy.json` |
-| `FACTORY_MAX_RUNS`       | `2`                                | Runs working at the same time                  |
-| `FACTORY_HOME`           | `~/.factory`                       | Runs, repository clones, worktrees             |
-| `FACTORY_API_TOKEN`      | unset                              | Require a bearer token on the API              |
-| `FACTORY_TASK_PROVIDERS` | `<home>/providers.json` if present | External task trackers (Jira, ...)             |
+| Variable                        | Default                            | Purpose                                        |
+| ------------------------------- | ---------------------------------- | ---------------------------------------------- |
+| `FACTORY_REPOS`                 | empty                              | `owner/name` repositories to watch             |
+| `FACTORY_LABEL`                 | `factory`                          | Trigger label, and prefix of the state labels  |
+| `FACTORY_POLL_SECONDS`          | `60`                               | Seconds between issue checks; `0` disables     |
+| `FACTORY_AUTONOMY`              | `L1`                               | Level for repos without `.factory/policy.json` |
+| `FACTORY_PIPELINE`              | `staged`                           | `staged` or `build` (see Build mode)           |
+| `FACTORY_BUILD_TIMEOUT_MINUTES` | `90`                               | Time limit for the `build` stage               |
+| `FACTORY_MAX_RUNS`              | `2`                                | Runs working at the same time                  |
+| `FACTORY_HOME`                  | `~/.factory`                       | Runs, repository clones, worktrees             |
+| `FACTORY_API_TOKEN`             | unset                              | Require a bearer token on the API              |
+| `FACTORY_TASK_PROVIDERS`        | `<home>/providers.json` if present | External task trackers (Jira, ...)             |
 
 ## Task providers: Jira and other trackers
 
@@ -245,5 +284,5 @@ Everything that touches Herdr, containers or a pty lives in [`../runtime`](../ru
 ## Not built yet
 
 - Nothing restarts the Herdr session or the server after a reboot.
-- A retry starts again from `classify` on a fresh worktree; it does not resume mid-pipeline.
+- A retry starts again from the first stage on a fresh worktree; it does not resume mid-pipeline.
 - Agents cannot ask a question and continue in the same stage: `input_required` stops the run.

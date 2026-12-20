@@ -3,11 +3,12 @@ import express from 'express';
 import type { Changes, Overlap } from './changes.ts';
 import type { Config } from './config.ts';
 import type { Core } from './core.ts';
-import { FactoryError, type Issue, type Run, type StageName } from './domain.ts';
+import { FactoryError, type Issue, type PipelineMode, type Run, type StageName } from './domain.ts';
 import { handleError } from './http.ts';
 import { handleMcp } from './mcp.ts';
 import type { TerminalService } from '@factory/runtime';
 import { mountUi } from './ui.ts';
+import type { RunUsage } from './usage.ts';
 import { newRunSchema, parse, rejectSchema, steerSchema } from './validation.ts';
 
 function authorized(actual: string | undefined, token: string): boolean {
@@ -23,7 +24,8 @@ export interface Services {
   ready: () => boolean;
   /** Turns a pasted issue or ticket URL into an issue. */
   resolve(url: string): Promise<Issue>;
-  submit(issue: Issue): Promise<Run>;
+  submit(issue: Issue, options?: { pipeline?: PipelineMode }): Promise<Run>;
+  usage(runId: string): Promise<RunUsage>;
   retry(runId: string): Promise<Run>;
   cancel(runId: string): Promise<Run>;
   approve(runId: string): Promise<Run>;
@@ -89,8 +91,10 @@ export function applications(services: Services, uiDirectory?: string) {
   });
   app.get('/v1/runs', (_req, res) => res.json({ runs: core.list() }));
   app.post('/v1/runs', async (req, res) => {
-    const { issueUrl } = parse(newRunSchema, req.body);
-    res.status(202).json(await services.submit(await services.resolve(issueUrl)));
+    const { issueUrl, pipeline } = parse(newRunSchema, req.body);
+    res
+      .status(202)
+      .json(await services.submit(await services.resolve(issueUrl), pipeline ? { pipeline } : {}));
   });
   app.get('/v1/overlaps', async (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ overlaps: await services.overlaps() });
@@ -100,6 +104,9 @@ export function applications(services: Services, uiDirectory?: string) {
   });
   app.get('/v1/runs/:id/tail', async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await services.tail(req.params.id));
+  });
+  app.get('/v1/runs/:id/usage', async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await services.usage(req.params.id));
   });
   app.get('/v1/runs/:id/changes', async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await services.changes(req.params.id));

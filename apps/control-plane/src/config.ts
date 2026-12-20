@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { autonomyLevels, type Autonomy } from './domain.ts';
+import { autonomyLevels, pipelineModes, type Autonomy, type PipelineMode } from './domain.ts';
 
 export interface Config {
   port: number;
@@ -15,10 +15,14 @@ export interface Config {
   label: string;
   /** Autonomy for repositories without a `.factory/policy.json`. */
   autonomy: Autonomy;
+  /** How new runs are driven unless a submission names a mode. */
+  pipeline: PipelineMode;
   pollSeconds: number;
   maxRuns: number;
   maxStageAttempts: number;
   stageTimeoutMinutes: number;
+  /** The build stage does planning and implementation in one agent, so it gets longer. */
+  buildTimeoutMinutes: number;
   herdrSession: string;
   herdrSocket: string;
   agentImage: string;
@@ -82,6 +86,9 @@ export function configuration(env: NodeJS.ProcessEnv = process.env): Config {
   const autonomy = env.FACTORY_AUTONOMY ?? 'L1';
   if (!(autonomyLevels as readonly string[]).includes(autonomy))
     throw new Error('FACTORY_AUTONOMY must be L0, L1, L2 or L3.');
+  const pipeline = env.FACTORY_PIPELINE ?? 'staged';
+  if (!(pipelineModes as readonly string[]).includes(pipeline))
+    throw new Error('FACTORY_PIPELINE must be staged or build.');
   const herdrSession = env.HERDR_SESSION ?? 'factory';
   if (!/^[\w-]{1,64}$/.test(herdrSession))
     throw new Error('HERDR_SESSION must be 1-64 letters, digits, dashes or underscores.');
@@ -101,6 +108,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env): Config {
     repos,
     label,
     autonomy: autonomy as Autonomy,
+    pipeline: pipeline as PipelineMode,
     pollSeconds: integer(env.FACTORY_POLL_SECONDS, 60, 'FACTORY_POLL_SECONDS', 0, 86_400),
     maxRuns: integer(env.FACTORY_MAX_RUNS, 2, 'FACTORY_MAX_RUNS', 1, 16),
     maxStageAttempts: integer(
@@ -114,6 +122,13 @@ export function configuration(env: NodeJS.ProcessEnv = process.env): Config {
       env.FACTORY_STAGE_TIMEOUT_MINUTES,
       45,
       'FACTORY_STAGE_TIMEOUT_MINUTES',
+      1,
+      1440,
+    ),
+    buildTimeoutMinutes: integer(
+      env.FACTORY_BUILD_TIMEOUT_MINUTES,
+      90,
+      'FACTORY_BUILD_TIMEOUT_MINUTES',
       1,
       1440,
     ),

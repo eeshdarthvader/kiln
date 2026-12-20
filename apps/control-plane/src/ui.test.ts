@@ -20,6 +20,7 @@ async function fixture(t: TestContext, uiDirectory: string) {
       ready: () => true,
       resolve: unused,
       submit: unused,
+      usage: unused,
       retry: unused,
       cancel: unused,
       approve: unused,

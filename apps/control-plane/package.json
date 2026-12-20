@@ -15,7 +15,8 @@
     "test": "node --test 'src/**/*.test.ts'",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "smoke": "node scripts/smoke.ts"
+    "smoke": "node scripts/smoke.ts",
+    "eval": "node scripts/eval.ts"
   },
   "dependencies": {
     "@factory/runtime": "*",

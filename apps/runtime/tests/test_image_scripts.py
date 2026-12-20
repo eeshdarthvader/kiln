@@ -114,6 +114,33 @@ class ImageScriptTests(unittest.TestCase):
         self.assertFalse((self.directory / ".claude.json").exists())
         self.assertIn("config --global user.name Robo Dev", self.git_log.read_text())
 
+    def test_entrypoint_keeps_transcripts_in_the_run_directory(self):
+        run_dir = self.directory / "run"
+        result, events = self.run_entrypoint(FACTORY_RUN_DIR=str(run_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        projects = self.directory / ".claude" / "projects"
+        self.assertTrue(projects.is_symlink())
+        self.assertEqual(projects.resolve(), (run_dir / "agent" / "plan").resolve())
+        self.assertNotIn("--continue", events[0]["args"])
+
+    def test_entrypoint_continues_only_when_an_earlier_conversation_exists(self):
+        run_dir = self.directory / "run"
+        resume = self.directory / "plan-2.resume.prompt.md"
+        resume.write_text("Continue: read review.md.\n")
+        overrides = {"FACTORY_RUN_DIR": str(run_dir), "FACTORY_RESUME_PROMPT_FILE": str(resume)}
+        result, events = self.run_entrypoint(**overrides)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--continue", events[0]["args"])
+        self.assertEqual(events[0]["args"][-1], self.prompt.read_text().rstrip("\n"))
+
+        session = run_dir / "agent" / "plan" / "-worktree"
+        session.mkdir(parents=True)
+        (session / "abc.jsonl").write_text("{}\n")
+        result, events = self.run_entrypoint(**overrides)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--continue", events[0]["args"])
+        self.assertEqual(events[0]["args"][-1], "Continue: read review.md.")
+
     def test_entrypoint_refuses_to_start_without_its_inputs(self):
         for overrides, message in (
             ({"FACTORY_STAGE": None}, "FACTORY_STAGE is required"),

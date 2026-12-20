@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { RunSummary, StageName } from './types';
 
 const order: StageName[] = [
+  'build',
   'classify',
   'plan',
   'plan-review',

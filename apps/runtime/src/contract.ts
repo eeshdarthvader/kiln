@@ -16,6 +16,11 @@ export interface RunRef {
   prUrl: string | null;
 }
 
+export interface StageOptions {
+  /** Continue the stage's last conversation with this message, instead of starting fresh. */
+  resumePrompt?: string;
+}
+
 /** Where agents run. Herdr in production, an in-memory fake in tests. */
 export interface AgentRuntime {
   /** Directory holding a run's hand-off files (issue, plan, reviews, stage prompts). */
@@ -25,12 +30,17 @@ export interface AgentRuntime {
     run: RunRef,
     repositoryPath: string,
   ): Promise<{ worktreePath: string; workspaceId: string }>;
-  /** Starts one agent for a stage and returns the pane it runs in. */
+  /**
+   * Starts one agent for a stage and returns the pane it runs in. With `resumePrompt`, the agent
+   * continues the stage's previous conversation and receives that shorter prompt instead; it
+   * falls back to `prompt` when there is no earlier conversation to continue.
+   */
   startStage(
     run: RunRef,
     stage: string,
     attempt: number,
     prompt: string,
+    options?: StageOptions,
   ): Promise<{ paneId: string }>;
   /** Calls back once when the pane's process ends or the pane is closed. */
   onExit(listener: (paneId: string) => void): () => void;

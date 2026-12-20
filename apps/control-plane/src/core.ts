@@ -8,6 +8,7 @@ import {
   type Attachment,
   type AttachmentInput,
   type Issue,
+  type PipelineMode,
   type ReportReceipt,
   type Run,
   type RunRecord,
@@ -41,7 +42,7 @@ export class Core extends EventEmitter<{
     for (const record of store.load()) this.records.set(record.run.id, record);
   }
 
-  create(issue: Issue): Run {
+  create(issue: Issue, pipeline: PipelineMode = 'staged'): Run {
     const existing = this.findByIssue(issue.repo, issue.number, issue.ticket?.key);
     if (existing) return existing;
     const now = new Date().toISOString();
@@ -52,6 +53,7 @@ export class Core extends EventEmitter<{
       issueUrl: issue.url,
       ...(issue.ticket ? { ticket: issue.ticket } : {}),
       title: issue.title,
+      pipeline,
       branch: branchName(issue.ticket?.key ?? issue.number, issue.title),
       baseBranch: null,
       worktreePath: null,

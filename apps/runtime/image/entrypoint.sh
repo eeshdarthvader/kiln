@@ -23,6 +23,21 @@ args=(--dangerously-skip-permissions --mcp-config "$config_dir/mcp.json" --stric
 [[ -z ${FACTORY_AGENT_MODEL-} ]] || args+=(--model "$FACTORY_AGENT_MODEL")
 prompt=$(<"$FACTORY_PROMPT_FILE")
 
+# Keep the stage's conversation transcripts in the run directory. The control plane reads token
+# usage from them, and a later attempt of the same stage can continue the conversation.
+if [[ -n ${FACTORY_RUN_DIR-} ]]; then
+  transcripts="$FACTORY_RUN_DIR/agent/$FACTORY_STAGE"
+  mkdir -p "$transcripts" "$HOME/.claude"
+  rm -rf "$HOME/.claude/projects"
+  ln -s "$transcripts" "$HOME/.claude/projects"
+  # Continue only when there is a conversation to continue; otherwise start with the full prompt.
+  if [[ -n ${FACTORY_RESUME_PROMPT_FILE-} && -r $FACTORY_RESUME_PROMPT_FILE ]] &&
+    find "$transcripts" -name '*.jsonl' -print -quit 2>/dev/null | grep -q .; then
+    args+=(--continue)
+    prompt=$(<"$FACTORY_RESUME_PROMPT_FILE")
+  fi
+fi
+
 case "${FACTORY_AGENT_MODE:-interactive}" in
   print)
     # Headless: no terminal UI; the process exits when the stage's turn ends.

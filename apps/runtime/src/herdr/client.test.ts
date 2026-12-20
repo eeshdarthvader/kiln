@@ -153,3 +153,13 @@ test('an agent command override runs on the host with the same stage environment
   assert.match(script, /export FACTORY_AGENT_MODEL='test-model'\n/);
   assert.match(script, /\nexec node \/tmp\/stub\.mjs\n$/);
 });
+
+test('a resumed stage passes its shorter prompt to the container', () => {
+  const resumePromptFile = '/home/factory/runs-data/1234/stages/implement-2.resume.prompt.md';
+  assert.doesNotMatch(launchScript(launch), /FACTORY_RESUME_PROMPT_FILE/);
+  assert.ok(
+    launchScript({ ...launch, resumePromptFile }).includes(
+      `-e 'FACTORY_RESUME_PROMPT_FILE=${resumePromptFile}'`,
+    ),
+  );
+});

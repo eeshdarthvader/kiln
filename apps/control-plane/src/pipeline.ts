@@ -6,10 +6,11 @@ import {
   FactoryError,
   activeStage,
   isTerminal,
-  stageNames,
+  sequenceOf,
   type Finding,
   type Issue,
   type MergeState,
+  type PipelineMode,
   type Run,
   type StageName,
   type StageReport,
@@ -17,13 +18,30 @@ import {
 } from './domain.ts';
 import { criticalReasons, oneWayDecisions, parsePolicy, policyPath } from './policy.ts';
 import type { AgentRuntime, GitHub, Repository, TaskProvider } from './ports.ts';
-import { issueFile, stagePrompt, type PromptBuilder } from './prompts.ts';
+import { issueFile, resumePrompt, stagePrompt, type PromptBuilder } from './prompts.ts';
 
 /** A review stage that asks for changes sends the run back to the stage it reviewed. */
-const reviews: Partial<Record<StageName, StageName>> = {
-  'plan-review': 'plan',
-  review: 'implement',
-};
+function reviewed(run: Pick<Run, 'pipeline'>, name: StageName): StageName | undefined {
+  if (name === 'plan-review') return 'plan';
+  if (name === 'review') return sequenceOf(run).includes('build') ? 'build' : 'implement';
+  return undefined;
+}
+
+/** The stage after `name` in the run's sequence, if any. */
+function nextStage(run: Pick<Run, 'pipeline'>, name: StageName): StageName | undefined {
+  const sequence = sequenceOf(run);
+  const index = sequence.indexOf(name);
+  return index < 0 ? undefined : sequence[index + 1];
+}
+
+/**
+ * In build mode a run gets one review and at most one targeted re-review. Blocking findings that
+ * survive the re-review go to a human instead of another loop.
+ */
+const maxBuildReviews = 2;
+
+/** Stages that continue their previous conversation on a later attempt. */
+const resumable = new Set<StageName>(['build']);
 
 export interface PipelineOptions {
   prompt?: PromptBuilder;
@@ -94,7 +112,7 @@ export class Pipeline {
   }
 
   /** Queues a run for an issue, or restarts the issue's stopped run. */
-  async submit(issue: Issue): Promise<Run> {
+  async submit(issue: Issue, options: { pipeline?: PipelineMode } = {}): Promise<Run> {
     if (issue.state !== 'open') throw new FactoryError('The issue is closed.', 409);
     const existing = this.core.findByIssue(issue.repo, issue.number, issue.ticket?.key);
     const run =
@@ -106,16 +124,16 @@ export class Pipeline {
                 runId: existing.id,
               });
             })()
-          : this.core.create(issue);
+          : this.core.create(issue, options.pipeline ?? this.config.pipeline);
     if (run.status === 'queued' || run.status === 'running') {
       this.pump();
       return run;
     }
-    return this.retry(run.id);
+    return this.retry(run.id, options.pipeline);
   }
 
   /** Runs a stopped run again from the first stage, keeping the same branch name. */
-  async retry(runId: string): Promise<Run> {
+  async retry(runId: string, pipeline?: PipelineMode): Promise<Run> {
     return this.serial(runId, async () => {
       const run = this.core.get(runId);
       if (run.status === 'queued' || run.status === 'running')
@@ -132,6 +150,7 @@ export class Pipeline {
         draft.policy = null;
         draft.merge = null;
         draft.prState = null;
+        if (pipeline) draft.pipeline = pipeline;
       });
       this.pump();
       return queued;
@@ -158,10 +177,8 @@ export class Pipeline {
         rationale: run.approval.reasons.join('\n'),
       });
       await this.notify(updated, ['in-progress'], ['needs-input'], null);
-      await this.startNext(
-        runId,
-        stageNames[stageNames.indexOf(after as (typeof stageNames)[number]) + 1]!,
-      );
+      const next = nextStage(run, after);
+      if (next) await this.startNext(runId, next);
       return this.core.get(runId);
     });
   }
@@ -173,7 +190,7 @@ export class Pipeline {
       if (run.status !== 'needs_input' || !run.approval)
         throw new FactoryError('This run is not waiting for approval.', 409);
       const { after } = run.approval;
-      const back = reviews[after];
+      const back = reviewed(run, after);
       if (!back) throw new FactoryError(`Nothing can be sent back from ${after}.`, 409);
       const directory = this.runtime.runDirectory(runId);
       await mkdir(directory, { recursive: true });
@@ -297,7 +314,7 @@ export class Pipeline {
       const directory = this.runtime.runDirectory(runId);
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, 'issue.md'), issueFile(run, issue.body));
-      await this.startStage(runId, stageNames[0]);
+      await this.startStage(runId, sequenceOf(run)[0]!);
     } catch (error) {
       await this.fail(runId, `Could not start the run: ${(error as Error).message}`);
     }
@@ -339,8 +356,17 @@ export class Pipeline {
       });
     });
     try {
-      const prompt = this.prompt(started, name, attempt, this.runtime.runDirectory(runId));
-      const { paneId } = await this.runtime.startStage(started, name, attempt, prompt);
+      const directory = this.runtime.runDirectory(runId);
+      const prompt = this.prompt(started, name, attempt, directory);
+      const { paneId } = await this.runtime.startStage(
+        started,
+        name,
+        attempt,
+        prompt,
+        attempt > 1 && resumable.has(name)
+          ? { resumePrompt: resumePrompt(started, name, attempt, directory) }
+          : {},
+      );
       this.core.update(runId, (draft) => {
         const stage = activeStage(draft);
         if (stage) stage.paneId = paneId;
@@ -383,10 +409,14 @@ export class Pipeline {
       this.pump();
       return;
     }
-    const reviewed = reviews[name];
-    if (reviewed && report.verdict === 'changes_requested') {
+    const back = reviewed(run, name);
+    if (back && report.verdict === 'changes_requested') {
       await this.closeStage(runId, 'changes_requested', report.summary, undefined, report.findings);
-      await this.startStage(runId, reviewed);
+      if (back === 'build' && stage.attempt >= maxBuildReviews) {
+        await this.holdUnresolved(runId, report.summary);
+        return;
+      }
+      await this.startStage(runId, back);
       return;
     }
     await this.closeStage(
@@ -394,7 +424,7 @@ export class Pipeline {
       'done',
       report.summary,
       undefined,
-      reviewed ? report.findings : undefined,
+      back ? report.findings : undefined,
     );
     if (name === 'resolve') {
       // The branch is current again: either on to the pull request, or back to merging it.
@@ -407,7 +437,7 @@ export class Pipeline {
       else await this.startStage(runId, 'pr');
       return;
     }
-    const next = stageNames[stageNames.indexOf(name as (typeof stageNames)[number]) + 1];
+    const next = nextStage(run, name);
     if (next) {
       if (await this.gate(runId, name, report)) return;
       await this.startNext(runId, next);
@@ -421,6 +451,26 @@ export class Pipeline {
       return;
     }
     await this.finish(runId, prUrl, `The factory opened a pull request: ${prUrl}`);
+  }
+
+  /**
+   * The targeted re-review still found blocking problems. They stay blockers: a human decides
+   * whether to send the work back with guidance or accept it as it is.
+   */
+  private async holdUnresolved(runId: string, summary: string): Promise<void> {
+    const reasons = [`The re-review still found blocking problems: ${summary}`];
+    const stopped = this.core.update(runId, (draft) => {
+      draft.status = 'needs_input';
+      draft.statusReason = `Approval needed after review:\n\n- ${reasons[0]}`;
+      draft.approval = { after: 'review', reasons, requestedAt: new Date().toISOString() };
+    });
+    await this.notify(
+      stopped,
+      ['needs-input'],
+      ['in-progress'],
+      `The factory stopped after its re-review still found blocking problems:\n\n${summary}\n\nSend it back with guidance or accept it from the dashboard. See review.md in the run for the evidence.`,
+    );
+    this.pump();
   }
 
   /** Merges when the policy allows, records where the pull request stands, and ends the run. */
@@ -644,20 +694,17 @@ export class Pipeline {
 
   private arm(runId: string, name: StageName, attempt: number): void {
     clearTimeout(this.timers.get(runId));
+    const minutes =
+      name === 'build' ? this.config.buildTimeoutMinutes : this.config.stageTimeoutMinutes;
     const timer = setTimeout(
       () =>
         void this.serial(runId, async () => {
           const stage = activeStage(this.core.get(runId));
           if (stage?.name !== name || stage.attempt !== attempt) return;
-          await this.closeStage(
-            runId,
-            'failed',
-            `Timed out after ${this.config.stageTimeoutMinutes} minutes.`,
-            0,
-          );
+          await this.closeStage(runId, 'failed', `Timed out after ${minutes} minutes.`, 0);
           await this.startStage(runId, name);
         }),
-      this.config.stageTimeoutMinutes * 60_000,
+      minutes * 60_000,
     );
     timer.unref();
     this.timers.set(runId, timer);
