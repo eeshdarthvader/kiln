@@ -117,12 +117,10 @@ export async function start(config: Config = configuration()): Promise<() => Pro
     const changes = new ChangesService(core, github, repository);
     intake = new Intake(core, github, config, (issue) => engine.submit(issue), providers);
     const poller = intake;
-    pulls = new PullRequestWatcher(
-      core,
-      github,
-      config,
-      (runId) => void engine.resolveConflicts(runId),
-    );
+    pulls = new PullRequestWatcher(core, github, config, {
+      onConflict: (runId) => void engine.resolveConflicts(runId),
+      onFeedback: (runId, work) => void engine.addressFeedback(runId, work),
+    });
     const watcher = pulls;
     if (config.terminal)
       terminal = new TerminalService({

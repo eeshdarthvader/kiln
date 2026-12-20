@@ -76,6 +76,20 @@ requests of finished runs: if one starts conflicting because another merged firs
 the pushed branch, runs `resolve`, force-pushes with lease, and merges again per the autonomy
 policy. Each run gets at most `FACTORY_MAX_STAGE_ATTEMPTS` resolve attempts.
 
+### Pull request follow-up
+
+The same watcher observes failing CI checks and review comments on open pull requests of finished
+runs. Feedback is debounced: it is acted on only after it stopped changing for
+`FACTORY_PR_DEBOUNCE_SECONDS` (default 180), so a reviewer leaving several comments, or checks
+finishing one by one, start one agent. Checks count once every check on the head commit has
+finished. The run reopens the branch and runs an `address` agent with the feedback in
+`pr-feedback.md`: it fixes failing checks and requested changes, replies where it disagrees,
+force-pushes with lease, and the run merges again per the autonomy policy. Each failing head commit
+and each comment is sent to an agent once; approvals, empty reviews, bot comments on the
+conversation and the factory's own replies are ignored. Conflicts still go to `resolve` first. Each
+run gets at most `FACTORY_MAX_STAGE_ATTEMPTS` address attempts. Set `FACTORY_PR_FOLLOW_UP=off` to
+watch only for conflicts.
+
 ## Autonomy: who decides what
 
 The agents never judge what is critical; the server does, with rules a person wrote. A repository
@@ -173,6 +187,8 @@ the [runtime's configuration](../runtime/README.md#configuration).
 | `FACTORY_REPOS`                 | empty                              | `owner/name` repositories to watch             |
 | `FACTORY_LABEL`                 | `factory`                          | Trigger label, and prefix of the state labels  |
 | `FACTORY_POLL_SECONDS`          | `60`                               | Seconds between issue checks; `0` disables     |
+| `FACTORY_PR_DEBOUNCE_SECONDS`   | `180`                              | Quiet time before PR feedback starts an agent  |
+| `FACTORY_PR_FOLLOW_UP`          | `on`                               | `off`: fix only conflicts on open PRs          |
 | `FACTORY_AUTONOMY`              | `L1`                               | Level for repos without `.factory/policy.json` |
 | `FACTORY_PIPELINE`              | `staged`                           | `staged` or `build` (see Build mode)           |
 | `FACTORY_BUILD_TIMEOUT_MINUTES` | `90`                               | Time limit for the `build` stage               |
