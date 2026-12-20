@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { FactoryError, type Issue, type PrState } from '../domain.ts';
 import type { Check } from '../changes.ts';
 import type { GitHub } from '../ports.ts';
+import type { PrComment, PrFeedback } from './feedback.ts';
 
 export type Execute = (command: string, args: string[], input?: string) => Promise<string>;
 
@@ -50,6 +51,54 @@ const toIssue = (repo: string, raw: RawIssue): Issue => ({
   labels: raw.labels.map((label) => label.name),
   state: raw.state.toLowerCase() === 'open' ? 'open' : 'closed',
 });
+
+function toChecks(rollup: Array<Record<string, string>>): Check[] {
+  return rollup.map((item): Check => {
+    const result = (item.conclusion || item.state || '').toUpperCase();
+    const done = item.status === undefined || item.status === 'COMPLETED';
+    const state: Check['state'] = !done
+      ? 'pending'
+      : ['SUCCESS'].includes(result)
+        ? 'pass'
+        : ['NEUTRAL', 'SKIPPED'].includes(result)
+          ? 'skipped'
+          : ['PENDING', 'EXPECTED', ''].includes(result)
+            ? 'pending'
+            : 'fail';
+    const url = item.detailsUrl || item.targetUrl;
+    return { name: item.name || item.context || 'check', state, ...(url ? { url } : {}) };
+  });
+}
+
+interface RawPullRequest {
+  author?: { login: string };
+  headRefOid?: string;
+  mergeable?: string;
+  statusCheckRollup?: Array<Record<string, string>>;
+  reviews?: Array<{
+    id: string;
+    author?: { login: string };
+    body?: string;
+    submittedAt?: string;
+    state?: string;
+  }>;
+  comments?: Array<{
+    id: string;
+    author?: { login: string };
+    body?: string;
+    createdAt?: string;
+    url?: string;
+  }>;
+}
+interface RawLineComment {
+  id: number;
+  login?: string;
+  body?: string;
+  created_at?: string;
+  path?: string;
+  line?: number;
+  html_url?: string;
+}
 
 /** GitHub through the `gh` CLI, so the factory uses the login the machine already has. */
 export class GhCli implements GitHub {
@@ -192,22 +241,69 @@ export class GhCli implements GitHub {
       '--jq',
       '.statusCheckRollup',
     ]);
-    const rollup = (JSON.parse(output.trim() || '[]') ?? []) as Array<Record<string, string>>;
-    return rollup.map((item): Check => {
-      const result = (item.conclusion || item.state || '').toUpperCase();
-      const done = item.status === undefined || item.status === 'COMPLETED';
-      const state: Check['state'] = !done
-        ? 'pending'
-        : ['SUCCESS'].includes(result)
-          ? 'pass'
-          : ['NEUTRAL', 'SKIPPED'].includes(result)
-            ? 'skipped'
-            : ['PENDING', 'EXPECTED', ''].includes(result)
-              ? 'pending'
-              : 'fail';
-      const url = item.detailsUrl || item.targetUrl;
-      return { name: item.name || item.context || 'check', state, ...(url ? { url } : {}) };
-    });
+    return toChecks(JSON.parse(output.trim() || '[]') ?? []);
+  }
+
+  async pullRequestFeedback(prUrl: string): Promise<PrFeedback> {
+    const view = JSON.parse(
+      await this.run('gh', [
+        'pr',
+        'view',
+        prUrl,
+        '--json',
+        'author,headRefOid,mergeable,statusCheckRollup,reviews,comments',
+      ]),
+    ) as RawPullRequest;
+    const comments: PrComment[] = [
+      ...(view.reviews ?? []).map((review): PrComment => ({
+        id: `review:${review.id}`,
+        kind: 'review',
+        author: review.author?.login ?? '',
+        body: review.body ?? '',
+        createdAt: review.submittedAt ?? '',
+        state: review.state,
+      })),
+      ...(view.comments ?? []).map((comment): PrComment => ({
+        id: `comment:${comment.id}`,
+        kind: 'comment',
+        author: comment.author?.login ?? '',
+        body: comment.body ?? '',
+        createdAt: comment.createdAt ?? '',
+        ...(comment.url ? { url: comment.url } : {}),
+      })),
+    ];
+    const match = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(prUrl);
+    if (match) {
+      // Line comments are not in `gh pr view`; one JSON object per line survives pagination.
+      const output = await this.run('gh', [
+        'api',
+        `repos/${match[1]}/pulls/${match[2]}/comments`,
+        '--paginate',
+        '--jq',
+        '.[] | {id, login: .user.login, body, created_at, path, line: (.line // .original_line), html_url}',
+      ]);
+      for (const line of output.split('\n')) {
+        if (!line.trim()) continue;
+        const raw = JSON.parse(line) as RawLineComment;
+        comments.push({
+          id: `inline:${raw.id}`,
+          kind: 'inline',
+          author: raw.login ?? '',
+          body: raw.body ?? '',
+          createdAt: raw.created_at ?? '',
+          ...(raw.path ? { path: raw.path } : {}),
+          ...(raw.line ? { line: raw.line } : {}),
+          ...(raw.html_url ? { url: raw.html_url } : {}),
+        });
+      }
+    }
+    return {
+      author: view.author?.login ?? '',
+      headSha: view.headRefOid ?? '',
+      conflicting: view.mergeable === 'CONFLICTING',
+      checks: toChecks(view.statusCheckRollup ?? []),
+      comments,
+    };
   }
 
   async mergePullRequest(prUrl: string): Promise<void> {

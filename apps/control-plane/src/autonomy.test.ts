@@ -344,3 +344,37 @@ test('a finished run whose pull request starts conflicting is sent to a resolve 
   }
   assert.ok(core.get(run.id).stages.filter((stage) => stage.name === 'resolve').length <= 3);
 });
+
+test('a finished run whose pull request gets feedback is sent to an address agent once', async (t) => {
+  const { core, github, runtime, pipeline, report, stageRunning, through } = factory(t);
+  await pipeline.start();
+  const run = await pipeline.submit(github.add(issue()));
+  await through(run.id);
+  await stageRunning(run.id, 'pr');
+  await report(run.id, 'pr', { prUrl: PR });
+  github.prStates.set(PR, 'open');
+  const work = {
+    headSha: 'sha1',
+    failing: [{ name: 'Factory Checks', state: 'fail' as const }],
+    comments: [
+      { id: 'inline:5', kind: 'inline' as const, author: 'ana', body: 'Rename it', createdAt: 't' },
+    ],
+  };
+
+  await pipeline.addressFeedback(run.id, work);
+  assert.equal(core.get(run.id).status, 'running');
+  assert.equal(core.get(run.id).stages.at(-1)?.name, 'address');
+  assert.deepEqual(core.get(run.id).followUp?.handled, ['checks:sha1', 'inline:5']);
+  const file = await readFile(join(runtime.runDirectory(run.id), 'pr-feedback.md'), 'utf8');
+  assert.match(file, /Factory Checks/);
+  assert.match(file, /Rename it/);
+  await report(run.id, 'address');
+  assert.equal(core.get(run.id).status, 'done');
+  assert.equal(core.get(run.id).prUrl, PR);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await pipeline.addressFeedback(run.id, work);
+    if (core.get(run.id).status === 'running') await report(run.id, 'address');
+  }
+  assert.ok(core.get(run.id).stages.filter((stage) => stage.name === 'address').length <= 3);
+});

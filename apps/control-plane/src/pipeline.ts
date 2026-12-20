@@ -26,6 +26,7 @@ import {
   type ReviewRule,
 } from './review-rules.ts';
 import { issueFile, resumePrompt, stagePrompt, type PromptBuilder } from './prompts.ts';
+import { feedbackFile, handledIds, type Actionable } from './github/feedback.ts';
 
 /** A review stage that asks for changes sends the run back to the stage it reviewed. */
 function reviewed(run: Pick<Run, 'pipeline'>, name: StageName): StageName | undefined {
@@ -434,13 +435,15 @@ export class Pipeline {
       undefined,
       back ? report.findings : undefined,
     );
-    if (name === 'resolve') {
+    if (name === 'resolve' || name === 'address') {
       // The branch is current again: either on to the pull request, or back to merging it.
       if (run.prUrl)
         await this.finish(
           runId,
           run.prUrl,
-          `The factory resolved a merge conflict on the pull request: ${run.prUrl}`,
+          name === 'resolve'
+            ? `The factory resolved a merge conflict on the pull request: ${run.prUrl}`
+            : `The factory addressed feedback on the pull request: ${run.prUrl}\n\n${report.summary}`,
         );
       else await this.startStage(runId, 'pr');
       return;
@@ -532,6 +535,35 @@ export class Pipeline {
    * first. Reopens the branch in a fresh workspace and sends a resolve agent to it.
    */
   async resolveConflicts(runId: string): Promise<void> {
+    await this.reopen(runId, 'resolve', 'resolving the merge conflict');
+  }
+
+  /**
+   * A finished run's open pull request has failing checks or review comments that settled.
+   * Records them as handled, so the same feedback never starts a second agent, writes them to
+   * `pr-feedback.md`, and sends an address agent to the branch.
+   */
+  async addressFeedback(runId: string, work: Actionable): Promise<void> {
+    await this.reopen(runId, 'address', 'addressing pull request feedback', async () => {
+      const run = this.core.get(runId);
+      this.core.update(runId, (draft) => {
+        draft.followUp = {
+          handled: [...new Set([...(draft.followUp?.handled ?? []), ...handledIds(work)])],
+        };
+      });
+      const directory = this.runtime.runDirectory(runId);
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'pr-feedback.md'), feedbackFile(run.prUrl!, work));
+    });
+  }
+
+  /** Reopens a finished run whose pull request is still open, and starts `stage` on its branch. */
+  private async reopen(
+    runId: string,
+    stage: 'resolve' | 'address',
+    doing: string,
+    prepare?: () => Promise<void>,
+  ): Promise<void> {
     await this.serial(runId, async () => {
       const run = this.core.get(runId);
       if (
@@ -542,8 +574,7 @@ export class Pipeline {
       )
         return;
       if (
-        run.stages.filter((stage) => stage.name === 'resolve').length >=
-        this.config.maxStageAttempts
+        run.stages.filter((record) => record.name === stage).length >= this.config.maxStageAttempts
       )
         return;
       this.core.update(runId, (draft) => {
@@ -551,6 +582,7 @@ export class Pipeline {
         draft.statusReason = null;
       });
       try {
+        await prepare?.();
         await this.notify(run, ['in-progress'], ['done'], null);
         const repositoryPath = await this.github.syncRepository(run.repo);
         const workspace = await this.runtime.createWorkspace(this.core.get(runId), repositoryPath);
@@ -558,12 +590,9 @@ export class Pipeline {
           draft.worktreePath = workspace.worktreePath;
           draft.workspaceId = workspace.workspaceId;
         });
-        await this.startStage(runId, 'resolve');
+        await this.startStage(runId, stage);
       } catch (error) {
-        await this.fail(
-          runId,
-          `Could not start resolving the merge conflict: ${(error as Error).message}`,
-        );
+        await this.fail(runId, `Could not start ${doing}: ${(error as Error).message}`);
       }
     });
   }

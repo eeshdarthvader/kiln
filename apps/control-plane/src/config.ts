@@ -18,6 +18,10 @@ export interface Config {
   /** How new runs are driven unless a submission names a mode. */
   pipeline: PipelineMode;
   pollSeconds: number;
+  /** Feedback on an open pull request must stay unchanged this long before an agent is sent. */
+  prDebounceSeconds: number;
+  /** Send agents to fix failing checks and answer review comments on open pull requests. */
+  prFollowUp: boolean;
   maxRuns: number;
   maxStageAttempts: number;
   stageTimeoutMinutes: number;
@@ -110,6 +114,14 @@ export function configuration(env: NodeJS.ProcessEnv = process.env): Config {
     autonomy: autonomy as Autonomy,
     pipeline: pipeline as PipelineMode,
     pollSeconds: integer(env.FACTORY_POLL_SECONDS, 60, 'FACTORY_POLL_SECONDS', 0, 86_400),
+    prDebounceSeconds: integer(
+      env.FACTORY_PR_DEBOUNCE_SECONDS,
+      180,
+      'FACTORY_PR_DEBOUNCE_SECONDS',
+      0,
+      86_400,
+    ),
+    prFollowUp: !['off', 'false', '0'].includes((env.FACTORY_PR_FOLLOW_UP ?? 'on').toLowerCase()),
     maxRuns: integer(env.FACTORY_MAX_RUNS, 2, 'FACTORY_MAX_RUNS', 1, 16),
     maxStageAttempts: integer(
       env.FACTORY_MAX_STAGE_ATTEMPTS,

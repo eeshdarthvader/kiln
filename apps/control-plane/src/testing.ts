@@ -5,6 +5,7 @@ import { configuration, type Config } from './config.ts';
 import type { Change, Issue, PrState, Run, StageName } from './domain.ts';
 import type { Check } from './changes.ts';
 import type { AgentRuntime, GitHub, Repository } from './ports.ts';
+import type { PrFeedback } from './github/feedback.ts';
 
 /** Shared fakes for tests. Nothing here talks to Herdr, Docker or GitHub. */
 export const testConfig = (overrides: Partial<Config> = {}): Config => ({
@@ -162,6 +163,18 @@ export class FakeGitHub implements GitHub {
   }
   async pullRequestChecks() {
     return this.prChecks;
+  }
+  /** What `pullRequestFeedback` answers, apart from `conflicting`, which follows `conflicting`. */
+  prFeedback: Omit<PrFeedback, 'conflicting'> = {
+    author: 'factory',
+    headSha: 'abc123',
+    checks: [],
+    comments: [],
+  };
+  feedbackReads = 0;
+  async pullRequestFeedback(prUrl: string): Promise<PrFeedback> {
+    this.feedbackReads += 1;
+    return { ...structuredClone(this.prFeedback), conflicting: this.conflicting.has(prUrl) };
   }
   async syncRepository(repo: string) {
     return `/repos/${repo}`;

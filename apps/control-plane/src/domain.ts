@@ -41,9 +41,17 @@ export const sequences = {
   build: ['build', 'review', 'pr'],
 } as const satisfies Record<PipelineMode, readonly string[]>;
 type SequenceStage = (typeof sequences)[PipelineMode][number];
-/** `resolve` is not part of any sequence: it runs when a branch conflicts with its base. */
-export type StageName = SequenceStage | 'resolve';
-export const allStageNames = [...stageNames, 'build', 'resolve'] as const satisfies StageName[];
+/**
+ * Not part of any sequence. `resolve` runs when a branch conflicts with its base; `address` runs
+ * when an open pull request has failing checks or review comments.
+ */
+export type StageName = SequenceStage | 'resolve' | 'address';
+export const allStageNames = [
+  ...stageNames,
+  'build',
+  'resolve',
+  'address',
+] as const satisfies StageName[];
 
 /** The stages a run walks through, in order. Runs recorded before modes existed are staged. */
 export const sequenceOf = (run: Pick<Run, 'pipeline'>): readonly StageName[] =>
@@ -203,6 +211,8 @@ export interface Run {
   notes?: SteeringNote[];
   policy: PolicyResult | null;
   merge: MergeState | null;
+  /** Pull request feedback already sent to an `address` agent. Absent until there is some. */
+  followUp?: { handled: string[] };
   createdAt: string;
   updatedAt: string;
 }

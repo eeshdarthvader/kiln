@@ -169,3 +169,85 @@ test('conflicts are read from gh, and the watcher hands conflicting pull request
   await watcher.check();
   assert.deepEqual(conflicted, [created.id]);
 });
+
+test('pull request feedback is read from gh, line comments included', async () => {
+  const { calls, run } = recorder({
+    'gh pr view': JSON.stringify({
+      author: { login: 'factory' },
+      headRefOid: 'sha1',
+      mergeable: 'MERGEABLE',
+      statusCheckRollup: [
+        { name: 'Factory Checks', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'd' },
+      ],
+      reviews: [
+        { id: 'R1', author: { login: 'ana' }, body: 'x', submittedAt: 't', state: 'COMMENTED' },
+      ],
+      comments: [{ id: 'C1', author: { login: 'bo' }, body: 'y', createdAt: 't', url: 'cu' }],
+    }),
+    'gh api':
+      '{"id":5,"login":"ana","body":"z","created_at":"t","path":"a.ts","line":3,"html_url":"h"}\n',
+  });
+  const feedback = await new GhCli('/tmp/x', run).pullRequestFeedback(
+    'https://github.com/acme/widgets/pull/8',
+  );
+  assert.equal(feedback.conflicting, false);
+  assert.deepEqual(feedback.checks, [{ name: 'Factory Checks', state: 'fail', url: 'd' }]);
+  assert.deepEqual(
+    feedback.comments.map((comment) => `${comment.id} ${comment.author}`),
+    ['review:R1 ana', 'comment:C1 bo', 'inline:5 ana'],
+  );
+  assert.equal(feedback.comments[2]!.path, 'a.ts');
+  assert.ok(calls[1]!.line.startsWith('gh api repos/acme/widgets/pulls/8/comments --paginate'));
+});
+
+test('the watcher hands on feedback only after it stopped changing', async () => {
+  const core = new Core(new MemoryRunStore());
+  const github = new FakeGitHub();
+  const pr = 'https://github.com/acme/widgets/pull/9';
+  const created = core.create(issue());
+  core.update(created.id, (draft) => {
+    draft.status = 'done';
+    draft.prUrl = pr;
+    draft.prState = 'open';
+  });
+  let now = 0;
+  const handed: string[][] = [];
+  const conflicts: string[] = [];
+  const watcher = new PullRequestWatcher(core, github, testConfig({ prDebounceSeconds: 60 }), {
+    onConflict: (id) => conflicts.push(id),
+    onFeedback: (_id, work) => handed.push(work.comments.map((comment) => comment.id)),
+    now: () => now,
+  });
+  const comment = (id: string) => ({
+    id,
+    kind: 'inline' as const,
+    author: 'ana',
+    body: 'fix',
+    createdAt: 't',
+  });
+
+  await watcher.check();
+  assert.deepEqual(handed, [], 'nothing to do');
+  github.prFeedback.comments = [comment('inline:1')];
+  await watcher.check();
+  now = 30_000;
+  github.prFeedback.comments = [comment('inline:1'), comment('inline:2')];
+  await watcher.check();
+  now = 80_000;
+  await watcher.check();
+  assert.deepEqual(handed, [], 'a new comment restarted the quiet window');
+  now = 91_000;
+  await watcher.check();
+  assert.deepEqual(handed, [['inline:1', 'inline:2']], 'one hand-off for both comments');
+
+  github.conflicting.add(pr);
+  await watcher.check();
+  assert.deepEqual(conflicts, [created.id], 'a conflict is handed on at once');
+
+  core.update(created.id, (draft) => {
+    draft.status = 'running';
+  });
+  const reads = github.feedbackReads;
+  await watcher.check();
+  assert.equal(github.feedbackReads, reads, 'a running run is not observed');
+});

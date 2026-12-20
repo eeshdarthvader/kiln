@@ -11,6 +11,7 @@ const stageColumns: Array<{ key: StageName; title: string }> = [
   { key: 'review', title: 'Review' },
   { key: 'pr', title: 'Pull request' },
   { key: 'resolve', title: 'Resolving conflicts' },
+  { key: 'address', title: 'Addressing PR feedback' },
 ];
 
 interface Column {
@@ -26,7 +27,7 @@ const columns: Column[] = [
     key,
     title,
     // Build appears only while a run is in it, so staged-only boards look as they did.
-    keepEmpty: key !== 'resolve' && key !== 'build',
+    keepEmpty: key !== 'resolve' && key !== 'address' && key !== 'build',
     match: (run) => run.status === 'running' && run.stages.at(-1)?.name === key,
   })),
   {

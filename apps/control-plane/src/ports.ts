@@ -1,5 +1,6 @@
 import type { Check } from './changes.ts';
 import type { Change, Issue, PrState } from './domain.ts';
+import type { PrFeedback } from './github/feedback.ts';
 
 export type { AgentRuntime } from '@factory/runtime';
 
@@ -22,6 +23,8 @@ export interface GitHub {
   pullRequestDiff(prUrl: string): Promise<string>;
   /** CI checks and commit statuses on the pull request's head. */
   pullRequestChecks(prUrl: string): Promise<Check[]>;
+  /** Mergeability, checks on the head commit, and every review and comment, in one look. */
+  pullRequestFeedback(prUrl: string): Promise<PrFeedback>;
   /** Clones the repository on first use, fetches afterwards, and returns the local path. */
   syncRepository(repo: string): Promise<string>;
 }

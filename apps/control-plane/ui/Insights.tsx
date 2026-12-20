@@ -10,6 +10,7 @@ const order: StageName[] = [
   'review',
   'pr',
   'resolve',
+  'address',
 ];
 const ranges = [
   { key: '7', label: 'Last 7 days', days: 7 },
