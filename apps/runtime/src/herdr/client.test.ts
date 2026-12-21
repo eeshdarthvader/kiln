@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { eventually } from '../testing.ts';
 import { HerdrClient, HerdrError } from './client.ts';
 import { launchScript, quote } from './command.ts';
+import { HerdrRuntime } from './runtime.ts';
 
 /** A stand-in Herdr: answers each JSON line with whatever `reply` returns. */
 async function fakeHerdr(
@@ -162,4 +164,45 @@ test('a resumed stage passes its shorter prompt to the container', () => {
       `-e 'FACTORY_RESUME_PROMPT_FILE=${resumePromptFile}'`,
     ),
   );
+});
+
+test('parallel runs on one repository create their worktrees one at a time', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'factory-home-'));
+  const repository = mkdtempSync(join(tmpdir(), 'factory-repo-'));
+  execFileSync('git', ['init', '-q', repository]);
+  let active = 0;
+  let most = 0;
+  const { path } = await fakeHerdr(t, (request, socket) => {
+    active += 1;
+    most = Math.max(most, active);
+    setTimeout(() => {
+      active -= 1;
+      socket.write(
+        `${JSON.stringify({ id: request.id, result: { workspace: { workspace_id: request.id } } })}\n`,
+      );
+    }, 50);
+    return undefined;
+  });
+  const runtime = new HerdrRuntime(new HerdrClient(path), {
+    home,
+    mcpPublicUrl: 'http://mcp',
+    agentImage: 'agent',
+  });
+  const target = (id: string) => ({
+    id,
+    issueNumber: 1,
+    title: 't',
+    baseBranch: 'main',
+    branch: id,
+    repo: 'acme/widgets',
+    worktreePath: null,
+    workspaceId: null,
+    prUrl: null,
+  });
+  const results = await Promise.all([
+    runtime.createWorkspace(target('a'), repository),
+    runtime.createWorkspace(target('b'), repository),
+  ]);
+  assert.equal(results.length, 2);
+  assert.equal(most, 1, 'the second worktree waits for the first');
 });

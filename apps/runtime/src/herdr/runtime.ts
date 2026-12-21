@@ -17,6 +17,9 @@ export class HerdrRuntime implements AgentRuntime {
   private readonly client: HerdrClient;
   private readonly config: RuntimeConfig;
   private readonly listeners = new Set<(paneId: string) => void>();
+  /** Git changes to one repository (worktrees, branches, config) run one at a time: parallel runs
+   * would otherwise collide on its lock files. */
+  private readonly repositoryQueues = new Map<string, Promise<unknown>>();
   private unsubscribe: (() => void) | undefined;
   constructor(client: HerdrClient, config: RuntimeConfig) {
     this.client = client;
@@ -39,7 +42,19 @@ export class HerdrRuntime implements AgentRuntime {
     return join(this.config.home, 'runs-data', runId);
   }
 
-  async createWorkspace(target: RunRef, repositoryPath: string) {
+  createWorkspace(target: RunRef, repositoryPath: string) {
+    const previous = this.repositoryQueues.get(repositoryPath) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(() => this.openWorkspace(target, repositoryPath));
+    const settled = next.catch(() => {});
+    this.repositoryQueues.set(repositoryPath, settled);
+    void settled.then(() => {
+      if (this.repositoryQueues.get(repositoryPath) === settled)
+        this.repositoryQueues.delete(repositoryPath);
+    });
+    return next;
+  }
+
+  private async openWorkspace(target: RunRef, repositoryPath: string) {
     const path = join(this.config.home, 'worktrees', target.id);
     const label = `#${target.issueNumber} ${target.title}`.slice(0, 60);
     let result: { workspace: WorkspaceInfo };
