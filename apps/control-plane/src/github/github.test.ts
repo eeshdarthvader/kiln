@@ -68,6 +68,19 @@ test('relabel creates missing labels once and only removes labels the issue carr
   );
 });
 
+test('parallel runs on a new repository share one clone', async () => {
+  const { calls, run } = recorder({});
+  const github = new GhCli('/tmp/factory-repos-missing', run);
+  const paths = await Promise.all([
+    github.syncRepository('acme/widgets'),
+    github.syncRepository('acme/widgets'),
+  ]);
+  assert.deepEqual(paths, Array(2).fill('/tmp/factory-repos-missing/acme/widgets'));
+  assert.equal(calls.length, 1, 'the second run waits for the first clone');
+  await github.syncRepository('acme/widgets');
+  assert.equal(calls.length, 2, 'a later sync runs again');
+});
+
 test('syncRepository clones a repository it has not seen', async () => {
   const { calls, run } = recorder({});
   const path = await new GhCli('/tmp/factory-repos-missing', run).syncRepository('acme/widgets');

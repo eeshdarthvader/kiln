@@ -105,6 +105,8 @@ export class GhCli implements GitHub {
   private readonly run: Execute;
   private readonly reposDirectory: string;
   private readonly knownLabels = new Set<string>();
+  /** One clone or fetch per repository at a time: parallel runs on a new repository share it. */
+  private readonly syncs = new Map<string, Promise<string>>();
   constructor(reposDirectory: string, run: Execute = execute) {
     this.reposDirectory = reposDirectory;
     this.run = run;
@@ -328,7 +330,15 @@ export class GhCli implements GitHub {
     await this.run('gh', ['pr', 'merge', prUrl, '--squash']);
   }
 
-  async syncRepository(repo: string): Promise<string> {
+  syncRepository(repo: string): Promise<string> {
+    const pending = this.syncs.get(repo);
+    if (pending) return pending;
+    const sync = this.sync(repo).finally(() => this.syncs.delete(repo));
+    this.syncs.set(repo, sync);
+    return sync;
+  }
+
+  private async sync(repo: string): Promise<string> {
     const path = join(this.reposDirectory, repo);
     if (existsSync(join(path, '.git'))) {
       await this.run('git', ['-C', path, 'fetch', 'origin', '--prune']);
